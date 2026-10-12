@@ -4,8 +4,8 @@
 | 폴더 | 담당 | 내용 |
 |---|---|---|
 | backend/ | 민철 | FastAPI 서버 |
-| frontend/ | (이름) | React 화면 |
-| vision/ | (이름) | OpenCV / Gemini |
+| frontend/ | 희래, 진혁 | React 화면 |
+| vision/ | 원철 | OpenCV / Gemini |
 | docs/ | 전원 | 문서 |
 
 - 자기 담당 폴더 안에서만 작업합니다.
