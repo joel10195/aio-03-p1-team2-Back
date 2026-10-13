@@ -5,18 +5,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from backend.config import Settings
 from backend.database import Database
-from backend.repositories.repository import Repository
-from backend.auth import password_hash
-from backend.services.stream_service import FrameHub
-from backend.routers import (
-    auth_routes,
-    cameras,
-    events,
-    notifications,
-    feedback,
-    admin,
-    streams,
-)
+from backend.common.repositories import Repository
+from backend.login.services.security import password_hash
+from backend.login.router import router as login_router
+from backend.notifications.router import router as notifications_router
+from backend.feedback.router import router as feedback_router
+from backend.admin.router import router as admin_router
 
 
 def create_app(settings: Settings | None = None):
@@ -27,7 +21,6 @@ def create_app(settings: Settings | None = None):
         settings.prepare()
         app.state.settings = settings
         app.state.repo = Repository(Database(settings.data_dir / "notecam.sqlite3"))
-        app.state.frames = FrameHub()
         app.state.auth_limits = {}
         app.state.dummy_hash = password_hash("nonexistent-user-password")
         yield
@@ -46,19 +39,10 @@ def create_app(settings: Settings | None = None):
         allow_headers=[
             "Authorization",
             "Content-Type",
-            "X-Camera-Key",
             "Last-Event-ID",
         ],
     )
-    for router in (
-        auth_routes.router,
-        cameras.router,
-        events.router,
-        notifications.router,
-        feedback.router,
-        admin.router,
-        streams.router,
-    ):
+    for router in (login_router, notifications_router, feedback_router, admin_router):
         app.include_router(router)
 
     @app.get("/health", tags=["상태"])
