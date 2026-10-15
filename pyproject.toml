@@ -12,6 +12,9 @@ dependencies = [
     "httpx>=0.28,<1",
     "PyJWT>=2.10,<3",
     "pillow>=11,<13",
+    "motion-person[yolo]",
+    "psycopg[binary]>=3.2,<4",
+    "google-genai>=2.31.0",
 ]
 [project.optional-dependencies]
 camera = ["opencv-python>=4.10,<5"]
@@ -21,3 +24,6 @@ dev = ["pytest>=8,<10"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.uv.sources]
+motion-person = { path = "motion_module", editable = true }
