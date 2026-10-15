@@ -5,10 +5,11 @@ main.py가 build_motion_services(settings)를 열어 app.state.motion에 보관�
 카메라는 브라우저에서 열고, 서버는 실행별 JPEG 프레임을 받습니다.
 """
 
-import fcntl
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from functools import partial
+
+from filelock import FileLock, Timeout
 
 from backend.config import Settings
 from backend.vision.models.analyses import DEFAULT_ANALYSIS_QUESTION
@@ -45,14 +46,15 @@ def build_motion_services(settings: Settings):
         root = settings.data_dir / "motion"
         root.mkdir(parents=True, exist_ok=True)
         # 한 프로세스가 실행별 입력 메모리·분석 작업을 소유합니다. 다중 worker를 막습니다.
-        lock = resources.enter_context((root / ".runtime.lock").open("a+b"))
         try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
+            # lifespan의 진입·종료는 서로 다른 스레드에서 실행될 수 있습니다.
+            resources.enter_context(
+                FileLock(root / ".runtime.lock", timeout=0, thread_local=False)
+            )
+        except Timeout as exc:
             raise RuntimeError(
                 "비전 서버는 같은 DATA_DIR에서 worker 1개로 실행하세요."
             ) from exc
-        resources.callback(fcntl.flock, lock.fileno(), fcntl.LOCK_UN)
 
         database = MotionDatabase(settings.vision_database_url)
         # DATA_DIR가 달라도 같은 DB를 두 서버가 복구/처리하지 못하도록 DB에도 실행 잠금을 둡니다.

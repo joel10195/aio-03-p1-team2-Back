@@ -15,6 +15,7 @@ dependencies = [
     "motion-person[yolo]",
     "psycopg[binary]>=3.2,<4",
     "google-genai>=2.31.0",
+    "filelock>=3.16,<5",
 ]
 [project.optional-dependencies]
 camera = ["opencv-python>=4.10,<5"]
