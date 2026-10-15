@@ -1,4 +1,8 @@
-"""임시 SQLite DB. 팀원들의 Supabase 스키마 확정 후 repository를 교체합니다."""
+"""임시 SQLite DB. 기존 테이블은 데이터 호환을 위해 유지합니다.
+
+카메라·분석·이미지 테이블은 기존 데이터의 연결 관계를 보존하기 위한
+정의이며, 현재 앱은 해당 데이터 생성·분석 조회 API를 제공하지 않습니다.
+"""
 
 import sqlite3
 from contextlib import contextmanager
