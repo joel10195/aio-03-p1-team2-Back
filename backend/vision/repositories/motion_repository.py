@@ -230,9 +230,11 @@ class MotionRepository:
                 "SELECT id FROM motion_parts WHERE id=%s", (part_id,)
             ).fetchone():
                 return part_id
+            # 상태 확인부터 사건 등록까지 실행 행을 잠급니다. finish_run의 UPDATE와
+            # 직렬화해 종료 처리 뒤 collecting 사건이 새로 삽입되는 것을 막습니다.
             run = decode(
                 connection.execute(
-                    "SELECT r.*,c.owner_id FROM motion_runs r JOIN cameras c ON c.id=r.camera_id WHERE r.id=%s",
+                    "SELECT r.*,c.owner_id FROM motion_runs r JOIN cameras c ON c.id=r.camera_id WHERE r.id=%s FOR UPDATE OF r",
                     (bundle.run_id,),
                 ).fetchone()
             )
