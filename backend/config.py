@@ -25,8 +25,6 @@ class Settings:
     supabase_anon_key: str = field(
         default_factory=lambda: os.getenv("SUPABASE_ANON_KEY", "")
     )
-    frame_ttl: int = 10
-    ticket_seconds: int = 60
 
     def prepare(self):
         self.data_dir.mkdir(parents=True, exist_ok=True)

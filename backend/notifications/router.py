@@ -1,3 +1,5 @@
+"""알림 조회, 읽음 처리, SSE 라우터."""
+
 import asyncio
 import json
 import time
@@ -5,14 +7,11 @@ from typing import Annotated
 from fastapi import APIRouter, Request, Query, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
-from backend.auth import User
-from backend.schemas import NotificationResponse
+from backend.login.services.security import User
+from backend.notifications.schemas import NotificationResponse
+from backend.notifications.services.notification_service import public_notice
 
 router = APIRouter(prefix="/api/notifications", tags=["알림"])
-
-
-def public_notice(value):
-    return NotificationResponse.model_validate(value).model_dump(mode="json")
 
 
 @router.get("")
@@ -22,14 +21,14 @@ def notifications(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
-    page = request.app.state.repo.notifications_latest(user.id, limit, offset)
+    page = request.app.state.repo.notifications_repo.notifications_latest(user.id, limit, offset)
     page["items"] = [public_notice(x) for x in page["items"]]
     return page
 
 
 @router.patch("/{notification_id}/read", response_model=NotificationResponse)
 def read(notification_id: int, request: Request, user: User):
-    return request.app.state.repo.mark_read(user.id, notification_id)
+    return request.app.state.repo.notifications_repo.mark_read(user.id, notification_id)
 
 
 @router.get("/stream")
@@ -51,7 +50,7 @@ def stream(
         yield ": connected\nretry: 2000\n\n"
         while not await request.is_disconnected() and time.time() < user.expires_at:
             items = await run_in_threadpool(
-                request.app.state.repo.notifications, user.id, 100, cursor
+                request.app.state.repo.notifications_repo.notifications, user.id, 100, cursor
             )
             for item in items:
                 cursor = item["id"]

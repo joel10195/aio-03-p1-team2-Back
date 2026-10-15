@@ -63,29 +63,3 @@ export function subscribeNotifications(baseUrl, getToken, onNotice, {
   })();
   return () => controller.abort();
 }
-
-// img 태그는 Bearer 헤더를 넣지 못하므로 카메라 전용 단기 ticket을 사용합니다.
-// URL을 저장하거나 로그에 남기지 마세요. 정리 함수는 useEffect return에서 호출합니다.
-export function attachLiveImage(img, baseUrl, api, cameraId, onError = console.error) {
-  let stopped = false, timer;
-  const previousError = img.onerror;
-  img.onerror = () => {
-    if (stopped) return;
-    clearTimeout(timer);
-    timer = setTimeout(refresh, 3000);
-  };
-  async function refresh() {
-    if (stopped) return;
-    try {
-      const ticket = await api(`/api/cameras/${cameraId}/stream-ticket`, { method: 'POST' });
-      if (stopped) return;
-      img.src = baseUrl + ticket.url;
-      timer = setTimeout(refresh, Math.max(1000, (ticket.expires_in - 5) * 1000));
-    } catch (error) {
-      if (!stopped) { onError(error); timer = setTimeout(refresh, 3000); }
-    }
-  }
-  img.referrerPolicy = 'no-referrer';
-  refresh();
-  return () => { stopped = true; clearTimeout(timer); img.onerror = previousError; img.removeAttribute('src'); };
-}
