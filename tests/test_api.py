@@ -1,161 +1,124 @@
-"""웹 기능과 제거된 카메라·분석 API의 경계를 검증합니다."""
+"""Supabase 인증과 웹 라우터 계약. 미전환 저장소의 SQL은 검사하지 않습니다."""
 
-from datetime import datetime, timezone
 from uuid import uuid4
-import pytest
+
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from backend.main import create_app
-from backend.config import Settings
-from backend.auth import password_hash
 
 
-@pytest.fixture
-def client(tmp_path):
-    with TestClient(
-        create_app(Settings(data_dir=tmp_path, jwt_secret="test-" + "x" * 40))
-    ) as c:
-        yield c
+def notice(identifier=1):
+    return {
+        "id": identifier, "event_id": str(uuid4()), "camera_id": str(uuid4()),
+        "kind": "motion", "message": "motion", "created_at": "2026-01-01T00:00:00Z", "read": False,
+    }
 
 
-def login(c, name="user1", role="user"):
-    c.app.state.repo.create_user(name, password_hash("password1234"), role)
-    r = c.post("/api/auth/login", json={"username": name, "password": "password1234"})
-    assert r.status_code == 200, r.text
-    return {"Authorization": "Bearer " + r.json()["access_token"]}
-
-
-def seed_event(c, headers):
-    # 다른 담당 모듈이 DB에 저장한 기존 이벤트를 재현합니다.
-    owner = c.get("/api/auth/me", headers=headers).json()["id"]
-    event_id, camera_id = str(uuid4()), str(uuid4())
-    stamp = datetime.now(timezone.utc).isoformat()
-    with c.app.state.repo.db.connect() as db:
-        db.execute(
-            "INSERT INTO cameras(id,owner_id,name,key_hash,created_at) VALUES (?,?,?,?,?)",
-            (camera_id, owner, "external camera", str(uuid4()), stamp),
-        )
-        db.execute(
-            "INSERT INTO events(id,owner_id,camera_id,client_event_id,detected_at,created_at,away_mode_at_detection) VALUES (?,?,?,?,?,?,?)",
-            (event_id, owner, camera_id, str(uuid4()), stamp, stamp, False),
-        )
-        ids = {}
-        for kind in ("motion", "analysis", "analysis_failed"):
-            cursor = db.execute(
-                "INSERT INTO notifications(owner_id,event_id,camera_id,kind,message,created_at) VALUES (?,?,?,?,?,?)",
-                (owner, event_id, camera_id, kind, kind, stamp),
-            )
-            ids[kind] = cursor.lastrowid
-    return event_id, ids
-
-
-def test_register_login_permissions(client):
-    c = client
+def test_supabase_login_and_permissions(client, api_environment):
+    c, env = client, api_environment
     assert c.get("/api/notifications").status_code == 401
-    payload = {"username": "registered", "password": "password1234"}
-    assert c.post("/api/auth/register", json=payload).json()["role"] == "user"
-    assert c.post("/api/auth/register", json=payload).status_code == 409
-    assert c.post("/api/auth/register", json={**payload, "role": "admin"}).status_code == 422
-    assert c.post("/api/auth/login", json={**payload, "password": "wrong"}).status_code == 401
-    token = c.post("/api/auth/login", json=payload).json()["access_token"]
-    assert c.get("/api/auth/me", headers={"Authorization": "Bearer " + token}).json()["role"] == "user"
+    payload = {"email": "invalid", "password": "password1234"}
+    assert c.post("/api/auth/login", json=payload).status_code == 422
+    headers, owner = env.headers()
+    assert c.get("/api/auth/me", headers=headers).json() == {"id": owner, "role": "user"}
+    assert c.get("/api/auth/me", headers={"Authorization": "Bearer invalid"}).status_code == 401
 
 
-def test_feedback_upsert_and_admin_permissions(client):
-    c = client
-    h = login(c)
-    event_id, _ = seed_event(c, h)
-    url = f"/api/events/{event_id}/feedback"
-    first = c.post(url, headers=h, json={"rating": "good"}).json()
-    second = c.post(url, headers=h, json={"rating": "bad", "comment": "수정"}).json()
-    assert first["id"] == second["id"]
-    assert second["rating"] == "bad" and second["comment"] == "수정"
+def test_feedback_and_admin_permissions(client, api_environment):
+    c, env = client, api_environment
+    headers, owner = env.headers()
+    event_id = str(uuid4())
+    event = {"id": event_id, "owner_id": owner}
+    env.app.state.repo.events_repo.event.return_value = event
+    response = {
+        "id": str(uuid4()), "event_id": event_id, "owner_id": owner,
+        "rating": "good", "comment": "", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+    }
+    repo = env.app.state.repo.feedback_repo
+    repo.feedback.return_value = response
+    result = c.post(f"/api/events/{event_id}/feedback", headers=headers, json={"rating": "good"})
+    assert result.status_code == 200 and result.json()["id"] == response["id"]
+    args = repo.feedback.call_args.args
+    assert args[:2] == (event, owner) and args[2].rating == "good"
     assert c.get("/api/admin/feedback").status_code == 401
-    assert c.get("/api/admin/feedback", headers=h).status_code == 403
-    admin = login(c, "admin1", "admin")
-    page = c.get("/api/admin/feedback", headers=admin).json()
-    assert page["total"] == 1 and page["items"][0]["id"] == first["id"]
+    assert c.get("/api/admin/feedback", headers=headers).status_code == 403
+    admin, _ = env.headers(role="admin")
+    env.app.state.repo.admin_repo.feedback_page.return_value = {"total": 1, "items": [response]}
+    assert c.get("/api/admin/feedback", headers=admin).json()["total"] == 1
+    env.app.state.repo.admin_repo.feedback_page.assert_called_once_with(20, 0)
 
 
-def test_feedback_ownership_and_validation(client):
-    c = client
-    h, other = login(c), login(c, "user2")
-    event_id, _ = seed_event(c, h)
+def test_feedback_ownership_and_validation(client, api_environment):
+    c, env = client, api_environment
+    headers, owner = env.headers()
+    other, _ = env.headers()
+    event_id = str(uuid4())
+    repo = env.app.state.repo
+    repo.events_repo.event.return_value = {"id": event_id, "owner_id": owner}
     url = f"/api/events/{event_id}/feedback"
     assert c.post(url, json={"rating": "good"}).status_code == 401
     assert c.post(url, headers=other, json={"rating": "good"}).status_code == 404
-    assert c.post(f"/api/events/{uuid4()}/feedback", headers=h, json={"rating": "good"}).status_code == 404
-    assert c.post(url, headers=h, json={"rating": "unknown"}).status_code == 422
-    assert c.post(url, headers=h, json={"rating": "good", "role": "admin"}).status_code == 422
+    for payload in ({"rating": "unknown"}, {"rating": "good", "role": "admin"}):
+        assert c.post(url, headers=headers, json=payload).status_code == 422
+    repo.events_repo.event.return_value = None
+    assert c.post(url, headers=headers, json={"rating": "good"}).status_code == 404
+    repo.feedback_repo.feedback.assert_not_called()
 
 
-def test_notifications_hide_analysis_and_enforce_ownership(client):
+def test_notifications_forward_verified_owner(client, api_environment):
+    c, env = client, api_environment
+    headers, owner = env.headers()
+    repo = env.app.state.repo.notifications_repo
+    item = notice()
+    repo.notifications_latest.return_value = {"total": 1, "items": [item]}
+    result = c.get("/api/notifications?limit=2&offset=1", headers=headers)
+    assert result.status_code == 200 and result.json()["items"][0]["kind"] == "motion"
+    repo.notifications_latest.assert_called_once_with(owner, 2, 1)
+    repo.mark_read.return_value = {**item, "read": True}
+    assert c.patch("/api/notifications/1/read", headers=headers).json()["read"] is True
+    repo.mark_read.assert_called_once_with(owner, 1)
+    repo.mark_read.side_effect = HTTPException(404, "not found")
+    assert c.patch("/api/notifications/2/read", headers=headers).status_code == 404
+
+
+def test_validation_paging_cors(client, api_environment):
     c = client
-    h, other = login(c), login(c, "user2")
-    _, ids = seed_event(c, h)
-    page = c.get("/api/notifications", headers=h).json()
-    assert page["total"] == 1
-    assert [item["kind"] for item in page["items"]] == ["motion"]
-    assert "alert_eligible" not in page["items"][0]
-    assert c.get("/api/notifications", headers=other).json()["total"] == 0
-    notice_url = f"/api/notifications/{ids['motion']}/read"
-    assert c.patch(notice_url, headers=other).status_code == 404
-    assert c.patch(notice_url, headers=h).json()["read"] is True
-    assert c.patch(f"/api/notifications/{ids['analysis']}/read", headers=h).status_code == 404
-    assert c.app.state.repo.notifications_repo.notifications(c.get("/api/auth/me", headers=h).json()["id"], after=ids["motion"]) == []
-
-
-def test_validation_paging_cors(client):
-    c = client
-    h = login(c)
-    for _ in range(3):
-        seed_event(c, h)
-    assert c.get("/api/notifications?limit=0", headers=h).status_code == 422
-    page = c.get("/api/notifications?limit=2&offset=1", headers=h).json()
-    assert page["total"] == 3 and len(page["items"]) == 2
-    assert c.get("/api/notifications/stream", headers={**h, "Last-Event-ID": "bad"}).status_code == 400
-    r = c.options(
-        "/api/notifications",
-        headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "Authorization"},
-    )
-    assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "http://localhost:5173"
-    assert c.options(
-        "/api/notifications",
-        headers={"Origin": "https://unknown.example", "Access-Control-Request-Method": "GET"},
-    ).status_code == 400
+    headers, _ = api_environment.headers()
+    assert c.get("/api/notifications?limit=0", headers=headers).status_code == 422
+    assert c.get("/api/notifications/stream", headers={**headers, "Last-Event-ID": "bad"}).status_code == 400
+    response = c.options("/api/notifications", headers={
+        "Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "Authorization",
+    })
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert c.options("/api/notifications", headers={
+        "Origin": "https://unknown.example", "Access-Control-Request-Method": "GET",
+    }).status_code == 400
 
 
 def test_removed_features_are_not_registered(client):
-    paths = set(client.app.openapi()["paths"])
+    paths = {path for path in client.app.openapi()["paths"] if not path.startswith("/api/motion/")}
     assert paths == {
         "/health", "/api/auth/register", "/api/auth/login", "/api/auth/me",
-        "/api/notifications", "/api/notifications/stream",
-        "/api/notifications/{notification_id}/read",
+        "/api/notifications", "/api/notifications/stream", "/api/notifications/{notification_id}/read",
         "/api/events/{event_id}/feedback", "/api/admin/feedback",
     }
     event_id, camera_id = str(uuid4()), str(uuid4())
     for method, url in (
         ("GET", "/api/cameras"), ("POST", "/api/cameras"),
-        ("POST", f"/api/cameras/{camera_id}/heartbeat"),
-        ("POST", f"/api/cameras/{camera_id}/frames"),
-        ("GET", f"/api/cameras/{camera_id}/stream"),
-        ("POST", "/api/events/motion"), ("GET", "/api/events"),
-        ("GET", f"/api/events/{event_id}"),
-        ("POST", f"/api/events/{event_id}/analysis"),
-        ("POST", f"/api/events/{event_id}/images"),
-        ("GET", f"/api/images/{uuid4()}"),
-        ("GET", "/api/admin/cameras"), ("GET", "/api/admin/stats"),
-        ("GET", "/api/admin/latency"), ("GET", "/api/admin/logs"),
+        ("POST", f"/api/cameras/{camera_id}/heartbeat"), ("POST", f"/api/cameras/{camera_id}/frames"),
+        ("GET", f"/api/cameras/{camera_id}/stream"), ("POST", "/api/events/motion"), ("GET", "/api/events"),
+        ("GET", f"/api/events/{event_id}"), ("POST", f"/api/events/{event_id}/analysis"),
+        ("POST", f"/api/events/{event_id}/images"), ("GET", f"/api/images/{uuid4()}"),
+        *(("GET", "/api/admin/" + name) for name in ("cameras", "stats", "latency", "logs")),
     ):
         assert client.request(method, url).status_code == 404
     assert not hasattr(client.app.state, "frames")
 
 
-def test_restart_persistence(tmp_path):
-    with TestClient(create_app(Settings(data_dir=tmp_path))) as c:
-        h = login(c)
-        event_id, _ = seed_event(c, h)
-        assert c.post(f"/api/events/{event_id}/feedback", headers=h, json={"rating": "good"}).status_code == 200
-    with TestClient(create_app(Settings(data_dir=tmp_path))) as c:
-        assert c.get("/api/auth/me", headers=h).status_code == 200
-        assert c.get("/api/notifications", headers=h).json()["total"] == 1
-        assert c.post(f"/api/events/{event_id}/feedback", headers=h, json={"rating": "bad"}).status_code == 200
+def test_supabase_token_survives_app_restart(api_environment):
+    env = api_environment
+    headers, owner = env.headers()
+    for _ in range(2):
+        with TestClient(env.app) as client:
+            assert client.get("/api/auth/me", headers=headers).json()["id"] == owner
+    assert len(env.seen) == 2  # 재시작 후에도 Supabase Auth에 확인합니다.

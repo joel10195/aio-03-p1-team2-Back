@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Request, Query, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
-from backend.login.services.security import User
+from backend.common.dependencies import User
 from backend.notifications.schemas import NotificationResponse
 from backend.notifications.services.notification_service import public_notice
 

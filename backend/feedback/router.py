@@ -2,7 +2,7 @@
 
 from uuid import UUID
 from fastapi import APIRouter, Request
-from backend.login.services.security import User
+from backend.common.dependencies import User
 from backend.events.dependencies import owned_event
 from backend.feedback.schemas import FeedbackCreate, FeedbackResponse
 

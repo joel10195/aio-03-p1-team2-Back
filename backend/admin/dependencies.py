@@ -2,7 +2,7 @@
 
 from typing import Annotated
 from fastapi import Depends, HTTPException
-from backend.login.services.security import Principal, User
+from backend.common.dependencies import Principal, User
 
 
 def get_admin(user: User):

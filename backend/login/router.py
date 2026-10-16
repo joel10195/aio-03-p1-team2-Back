@@ -1,38 +1,52 @@
-"""회원가입, 로그인, 사용자 인증 라우터."""
+"""백엔드에서 Supabase Auth를 호출하는 이메일 인증 API."""
 
-from fastapi import APIRouter, HTTPException, Request
-from backend.login.services.auth_service import local_only, rate_limit
-from backend.login.services.security import User, password_hash, password_matches, issue_token
-from backend.login.schemas import Register, Login, TokenResponse
+from fastapi import APIRouter, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 
-router = APIRouter(prefix="/api/auth", tags=["인증"])
+from backend.common.dependencies import User, get_supabase
+from backend.common.supabase import create_auth_supabase_client
+from backend.login.schemas import Login, Register, RegisterResponse, TokenResponse
+from backend.login.services import auth_service
 
 
-@router.post("/register", status_code=201)
-def register(payload: Register, request: Request):
-    local_only(request)
-    rate_limit(request)
-    user = request.app.state.repo.login_repo.create_user(
-        payload.username, password_hash(payload.password)
-    )
-    return {"id": user["id"], "username": user["username"], "role": user["role"]}
+class AuthRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                # 검증 오류의 input/ctx에 비밀번호가 노출되지 않게 합니다.
+                return JSONResponse(status_code=422, content={"detail": [
+                    {"loc": list(error["loc"]), "msg": error["msg"], "type": error["type"]}
+                    for error in exc.errors()
+                ]})
+
+        return handle
+
+
+router = APIRouter(prefix="/api/auth", tags=["인증"], route_class=AuthRoute)
+
+
+@router.post("/register", response_model=RegisterResponse, status_code=201)
+async def register(payload: Register, request: Request, response: Response):
+    resources = get_supabase(request)
+    client = await create_auth_supabase_client(resources.settings, resources.http)
+    response.headers["Cache-Control"] = "no-store"
+    return await auth_service.register(client, payload)
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(payload: Login, request: Request):
-    local_only(request)
-    rate_limit(request)
-    user = request.app.state.repo.login_repo.user_by_name(payload.username)
-    # 없는 사용자도 해시 검사를 수행해 응답 시간 차이를 줄입니다.
-    valid = password_matches(
-        payload.password,
-        user["password_hash"] if user else request.app.state.dummy_hash,
-    )
-    if not user or not valid:
-        raise HTTPException(401, "사용자 이름 또는 비밀번호를 확인하세요.")
-    return {"access_token": issue_token(request, user["id"]), "expires_in": 3600}
+async def login(payload: Login, request: Request, response: Response):
+    resources = get_supabase(request)
+    client = await create_auth_supabase_client(resources.settings, resources.http)
+    response.headers["Cache-Control"] = "no-store"
+    return await auth_service.login(client, payload)
 
 
 @router.get("/me")
-def me(user: User):
+async def me(user: User):
     return {"id": user.id, "role": user.role}
