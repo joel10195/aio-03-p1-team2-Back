@@ -14,9 +14,13 @@ class SupabasePhotoStore:
     bucket = "motion-evidence"
 
     def __init__(self, url: str, service_key: str):
+        headers = {"apikey": service_key}
+        # 새 secret 키는 JWT가 아닙니다. Bearer에는 기존 JWT 키만 사용합니다.
+        if not service_key.startswith("sb_secret_"):
+            headers["Authorization"] = f"Bearer {service_key}"
         self.client = httpx.Client(
             base_url=url.rstrip("/") + "/storage/v1/",
-            headers={"apikey": service_key, "Authorization": f"Bearer {service_key}"},
+            headers=headers,
             timeout=httpx.Timeout(5),
         )
 

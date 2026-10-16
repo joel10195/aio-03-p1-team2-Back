@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     from motion_person import FramePreview
 
 logger = logging.getLogger(__name__)
-MAX_ACTIVE_RUNS = 2  # CPU·모델 메모리가 무한히 늘지 않도록 두 카메라로 제한합니다.
 
 
 @dataclass
@@ -39,8 +38,13 @@ class LocalMotionRuntime:
         on_bundle: Callable[[str, Path], None],
         on_started: Callable[[str, datetime], None],
         on_finished: Callable,
+        *,
+        max_active_runs: int = 4,
     ):
         self.factory = factory
+        self.max_active_runs = max_active_runs
+        if self.max_active_runs < 1:
+            raise ValueError("카메라 동시 실행 한도는 1 이상이어야 합니다.")
         self.on_bundle, self.on_started, self.on_finished = (
             on_bundle,
             on_started,
@@ -53,10 +57,10 @@ class LocalMotionRuntime:
         with self._lock:
             if any(run.camera_id == camera_id for run in self._runs.values()):
                 raise Conflict("이 카메라에서 이미 감지가 진행 중입니다.")
-            if len(self._runs) >= MAX_ACTIVE_RUNS:
+            if len(self._runs) >= self.max_active_runs:
                 raise ApplicationError(
                     "MOTION_CAPACITY",
-                    "동시에 최대 두 카메라를 실행할 수 있습니다.",
+                    f"동시에 최대 {self.max_active_runs}대의 카메라를 실행할 수 있습니다.",
                     503,
                 )
 

@@ -22,11 +22,13 @@ class MotionRunService:
         self,
         repository: MotionRepository,
         runtime: LocalMotionRuntime,
+        *,
+        lock=None,
     ):
         self.repository = repository
         self.runtime = runtime
         # 동시 시작 요청의 확인·등록·엔진 시작을 한 요청씩 처리합니다.
-        self._lock = threading.Lock()
+        self._lock = lock if lock is not None else threading.Lock()
 
     def create(self, request: RunCreate, owner_id: str) -> DataObject:
         with self._lock:
