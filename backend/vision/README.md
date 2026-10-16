@@ -6,12 +6,9 @@
 ## 팀 서버에 연결
 
 1. `uv sync`로 의존성을 설치합니다. DB 접근에는 Supabase Python SDK를 사용합니다.
-2. 새 Supabase 프로젝트는 `repositories/install.sql` 전체를 SQL Editor에서 실행합니다.
-   카메라 테이블(`key_hash` 없음)·소유권 RLS와 비전 스키마를 함께 설치합니다.
-3. 공용 카메라 스키마가 이미 준비된 프로젝트는 `repositories/schema.sql`을 적용합니다.
+2. 팀 공용 `public.cameras(id UUID, owner_id UUID)`와 본인 카메라 조회 RLS를 먼저 준비합니다.
+3. `repositories/schema.sql`을 해당 Supabase DB에 한 번 적용합니다.
    테이블·컬럼별 설명, 비전 RLS, private bucket 설정이 들어 있습니다.
-   두 설치 파일은 사용자·프로필·피드백·관리자 테이블을 생성하거나 변경하지 않습니다.
-   카메라 등록 API는 별도로 필요합니다. 카메라 데이터는 서버에서 사용자 소유권을 검사한 뒤 저장합니다.
    설치 후 `repositories/verify.sql`을 실행해 테이블 7개·RLS·읽기/쓰기 권한·버킷·서버 전용 RPC 8개를 확인합니다.
 4. 서버 환경에 아래 값을 설정하고 기존 `backend.main:app`을 실행합니다.
 
@@ -20,29 +17,34 @@ AUTH_PROVIDER=supabase
 SUPABASE_URL=https://프로젝트.supabase.co
 SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
 SUPABASE_SECRET_KEY=sb_secret_...
+VISION_ENABLED=true
 ```
 
 프로젝트의 **Settings > API Keys**에서 publishable·secret 키를 복사합니다.
 Publishable 키는 사용자 인증·조회에, Secret 키는 서버의 DB·Storage 요청에 사용합니다.
 secret 키는 브라우저에 전달하지 않습니다. API 키는 `apikey` 헤더로 보내고,
 로그인한 사용자의 access token만 `Authorization: Bearer`에 보냅니다.
-환경 변수는 실행 환경이나 공통 `.env`에 설정합니다.
 기존 `SUPABASE_ANON_KEY`·`SUPABASE_SERVICE_ROLE_KEY` 환경 변수도 호환되지만,
 새 변수에 값이 있으면 새 변수를 우선합니다. SQL의 `anon`·`service_role`은
 키 종류가 아니라 DB 권한 역할 이름이므로 변경하지 않습니다.
 
-`AUTH_PROVIDER=supabase`와 서버 키가 설정되면 비전 기능을 실행합니다.
-비전 설정이 없으면 공용 서버는 동작하고 비전 요청은 503을 반환합니다.
+`VISION_ENABLED=true`이면 비전 기능을 실행하며 설치된 테이블·RPC를 검사합니다.
+`VISION_ENABLED=false`이면 비전 DB에 요청하지 않고 공용 서버만 실행합니다.
+공용 서버의 Supabase URL·Publishable 키·Secret 키는 두 경우 모두 필요합니다.
 앱 실행에는 PostgreSQL 연결 주소나 DB 비밀번호가 필요하지 않습니다.
 스키마는 서버 기동 때 자동 변경하지 않습니다. 사용할 YOLO 가중치 파일의 경로는
 `MOTION_MODEL_PATH`에 지정합니다. 가중치 파일은 저장소에 포함하지 않습니다.
 
 비전은 **같은 Supabase DB의 `public.cameras`**에 등록된 카메라를 참조합니다.
 팀 공용 카메라 API도 해당 테이블을 사용하도록 연결해야 합니다.
-인증은 `backend.auth.get_user`의 Supabase 검증을 사용합니다.
-로그인·회원가입은 Supabase Auth에서 진행합니다.
+인증은 `backend.common.dependencies.get_user`의 Supabase 검증을 사용합니다.
+백엔드 `/api/auth/login`에 기존 Supabase 사용자의 이메일·비밀번호를 보내 로그인합니다. 반환된 access token을 비전 API에도 사용합니다.
 
-비전 설정은 공통 `backend/config.py`의 `Settings`를 사용합니다.
+공용 연결은 `backend/common/supabase.py`, 사용자 인증·요청별 SDK는
+`backend/common/dependencies.py`의 `UserContext`를 사용합니다.
+비전 설정은 `backend/vision/config.py`의 `VisionSettings`로 분리합니다.
+`VISION_DATA_DIR`이 없으면 기존 `DATA_DIR`을 읽으며, 미리보기 서명 키는
+`VISION_PREVIEW_SECRET`을 사용합니다. 기존 `JWT_SECRET`도 호환됩니다.
 동시 카메라 한도는 `MOTION_MAX_ACTIVE_RUNS`로 지정하며 기본값은 **4대**입니다.
 이는 서버 전체 한도이며, 같은 카메라의 중복 감지는 제한합니다.
 
@@ -53,13 +55,67 @@ secret 키는 브라우저에 전달하지 않습니다. API 키는 `apikey` 헤
 RPC는 `SECURITY INVOKER`이며 `service_role`만 실행할 수 있습니다.
 사용자 조회는 Publishable 키와 해당 요청의 사용자 JWT로 RLS를 적용합니다.
 FastAPI가 인증·소유권을 확인한 저장 요청과 자동 작업은 서버 Secret 키를 사용합니다.
-SDK는 요청별 헤더를 사용하고 인증 정보가 없는 HTTP 연결 풀만 공유합니다.
+API는 `AsyncMotionRepository`와 비동기 SDK를 사용합니다. 라우터·서비스·저장소가
+`async def`와 `await`로 연결되며, 사진 다운로드도 공용 비동기 풀에서 처리합니다.
+SDK는 요청별 헤더를 사용하고 인증 정보가 없는 비동기 HTTP 연결 풀만 공유합니다.
+감지·업로드·AI 분석 스레드는 `MotionRepository`와 별도 동기 풀을 사용합니다.
+API용 AsyncClient는 서버 이벤트 루프에서 사용하고, 이미지 변환·모델 준비는 스레드에 맡깁니다.
 
 **같은 DB에는 FastAPI 서버 1개·worker 1개로 운영합니다.** 감지와 작업자는
 해당 프로세스가 소유합니다. 파일 잠금은 같은 `DATA_DIR`의 중복 실행만 막으며,
 다른 PC나 다른 데이터 폴더의 서버 실행까지 막지는 않습니다.
-같은 DB를 사용하는 별도 개발 서버와 운영 서버를 동시에 실행하지 마세요.
+원격 운영 DB를 쓰는 `dev` 서버와 운영 서버를 동시에 실행하지 마세요.
 이전 DB 세션 잠금은 HTTP 기반 SDK 연결에서는 사용하지 않습니다.
+
+## 개발 환경 선택
+
+| 실행 환경 | 선택하는 파일 | 연결 대상 |
+| --- | --- | --- |
+| `APP_ENV=dev-local` | `.env.dev.local` | Docker 없는 로컬 CLI native Supabase |
+| `APP_ENV=dev` | `.env.dev` | 기존 원격 운영 Supabase 프로젝트 |
+
+설정 우선순위는 **실행 환경 변수 → 선택한 프로필 파일 → 공통 `.env` → 코드 기본값**입니다.
+공통 `.env`의 Gemini 키는 두 프로필에서 함께 사용할 수 있습니다.
+두 개발 프로필 모두 Supabase URL·Publishable 키·Secret 키를 요구합니다.
+`dev-local`은 로컬 주소만, `dev`는 원격 주소만 허용합니다.
+선택한 파일이 없거나 필수 접속 정보가 비어 있으면 명시적으로 오류를 반환합니다.
+`APP_ENV`를 지정하지 않으면 기존 `.env` 사용 방식이 유지됩니다.
+
+로컬 개발은 기존 native 스택을 확인하고 연결 정보를 생성합니다.
+실제 키가 있는 `.env.dev.local`과 `.env.dev`는 모두 Git에서 제외합니다.
+
+```bash
+supabase stack list --workdir backend/vision/.local
+uv run python -m scripts.configure_dev --stack-id <기존_스택_ID>
+APP_ENV=dev-local uv run uvicorn backend.main:app --reload --no-access-log
+```
+
+`configure_dev`는 서비스를 새로 만들지 않고 기존 스택의 현재 주소·키를 읽어 `.env.dev.local`에 저장합니다.
+같은 명령을 다시 실행해도 파일에 추가한 Gemini 설정은 보존됩니다.
+CLI는 Git 분기별로 기본 스택을 구분하므로 분기를 바꾼 뒤에는 저장한 `SUPABASE_STACK_ID`로
+같은 스택을 지정해야 기존 개발 데이터를 재사용할 수 있습니다.
+
+원격 개발은 `.env.dev.example`을 `.env.dev`로 복사하고 운영 프로젝트의
+`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`를 설정합니다.
+원격 모드에서 만든 데이터는 해당 운영 Supabase에 저장됩니다.
+
+```bash
+APP_ENV=dev uv run uvicorn backend.main:app --reload --no-access-log
+```
+
+```bash
+supabase stack start --workdir backend/vision/.local --stack-id <기존_스택_ID> --runtime native --eager
+supabase stack status --workdir backend/vision/.local --stack-id <기존_스택_ID>
+```
+
+개인 카메라 테스트 화면이 설치된 환경에서는 같은 개발 설정으로 아래 진입점을 사용할 수 있습니다.
+
+```bash
+APP_ENV=dev-local uv run uvicorn backend.vision.local_main:app --host 127.0.0.1 --port 8001 --no-access-log
+```
+
+`local_main.py`와 `.local/`은 개인 테스트용이며 팀 저장소에서 제외됩니다.
+DB 스키마 변경은 자동 실행하지 않습니다. 로컬 DB에 `repositories/schema.sql`을 적용한 뒤 서버를 재시작합니다.
 
 ## 브라우저 카메라 입력(React·휴대폰)
 
@@ -82,13 +138,13 @@ getUserMedia → 원본 해상도 JPEG, 10fps 목표 → 실행별 최신 1장 �
 - 한 요청이 끝난 후 다음 프레임을 전송합니다. 서버가 느리면 실제 처리 fps는 낮아지고, 대기 중인 오래된 프레임은 최신 1장으로 교체합니다.
   전체 원본 영상은 저장하지 않으며, 사진 묶음에 선정된 사진만 기존 방식으로 저장합니다.
 - 모델 준비 후 입력이 10초간 없으면 실패로 종료합니다. 첫 처리 프레임부터 촬영 시간을 세어 모델 준비 시간이 워밍업 시간을 소진하지 않게 합니다. 입력 중단·중지 시 마지막 묶음은 확보된 사진만 저장하고 이후 문맥은 불완전으로 표시합니다.
-- 카메라별 활성 실행 1개, 서버 프로세스당 동시 카메라 2개로 제한합니다. 감지기·추적·3초 버퍼는 실행별로 분리합니다.
+- 카메라별 활성 실행 1개, 서버 프로세스당 동시 카메라는 `MOTION_MAX_ACTIVE_RUNS`(기본 4대)로 제한합니다. 감지기·추적·3초 버퍼는 실행별로 분리합니다.
   Redis 없이 **Uvicorn worker 1개**를 사용합니다. Gemini는 기존 단일 작업자가 순서대로 분석합니다.
 - 사용자·카메라 컬럼은 중복 추가하지 않습니다. `motion_runs.camera_id → cameras.owner_id`로 모든 조회·제어·프레임 입력의 권한을 확인합니다.
 - 기존 DB에도 수정된 `repositories/schema.sql`을 다시 적용해야 카메라별 활성 실행 인덱스가 반영됩니다. 자동 적용하지 않습니다.
 
 휴대폰도 가능합니다. 개발 PC의 `http://192.168...` 주소는 카메라 보안 조건을 충족하지 않으므로
-휴대폰이 접근할 수 있는 HTTPS 주소가 필요합니다. 로그인에 사용하는 Supabase 주소도 휴대폰에서 접근 가능해야 합니다. 프론트와 API를 같은 HTTPS 출처로 연결하면 공용 CORS 수정이 필요 없습니다.
+휴대폰이 접근할 수 있는 HTTPS 주소가 필요합니다. 휴대폰의 로그인 요청도 백엔드 인증 API로 보냅니다. 프론트와 API를 같은 HTTPS 출처로 연결하면 공용 CORS 수정이 필요 없습니다.
 카메라 권한을 허용해야 하며 탭 종료·새로고침·화면 잠금·절전·백그라운드 제한으로 입력이 끊길 수 있습니다.
 브라우저 입력은 창을 닫아도 유지되는 24시간 촬영을 보장하지 않습니다.
 

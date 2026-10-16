@@ -1,7 +1,7 @@
 [project]
 name = "notecam-backend"
 version = "0.1.0"
-description = "NoteCam FastAPI backend with a temporary SQLite repository"
+description = "NoteCam FastAPI backend with shared Supabase connections"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi[standard]>=0.115,<1",

@@ -3,7 +3,6 @@
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +10,7 @@ import pytest
 from filelock import FileLock
 
 from backend.config import Settings
+from backend.vision.config import VisionSettings
 from backend.vision import composition
 
 
@@ -30,11 +30,13 @@ sys.modules['fcntl'] = None
 from fastapi.testclient import TestClient
 from backend.main import create_app
 from backend.config import Settings
+from backend.vision.config import VisionSettings
 settings = Settings(
-    data_dir=Path(sys.argv[1]), auth_provider='local',
-    vision_database_url='', jwt_secret='test-' + 'x' * 40,
+    app_env='local', auth_provider='supabase',
+    supabase_url='http://localhost:54321',
+    supabase_publishable_key='test-public', supabase_secret_key='test-service',
 )
-with TestClient(create_app(settings)) as client:
+with TestClient(create_app(settings, VisionSettings(enabled=False))) as client:
     assert client.get('/health').status_code == 200
 """,
             str(tmp_path),
@@ -60,10 +62,12 @@ def test_second_process_cannot_start_with_same_data_dir(tmp_path):
 import sys
 from pathlib import Path
 from backend.config import Settings
+from backend.vision.config import VisionSettings
 from backend.vision.composition import build_motion_services
-settings = Settings(data_dir=Path(sys.argv[1]), vision_database_url='postgresql://unused')
+settings = Settings(auth_provider='supabase', supabase_url='http://localhost:54321', supabase_secret_key='test-service')
+vision = VisionSettings(data_dir=Path(sys.argv[1]), jwt_secret='x' * 40, gemini_api_key='')
 try:
-    with build_motion_services(settings):
+    with build_motion_services(settings, vision):
         raise AssertionError('A second worker must not start')
 except RuntimeError as exc:
     assert 'worker 1개' in str(exc), str(exc)
@@ -79,47 +83,60 @@ except RuntimeError as exc:
 
 
 def test_failed_startup_releases_file_lock(tmp_path, monkeypatch):
-    def unavailable_database(url):
+    def unavailable_database(*args):
         raise ConnectionError("database unavailable")
 
-    monkeypatch.setattr(composition, "MotionDatabase", unavailable_database)
-    settings = Settings(data_dir=tmp_path, vision_database_url="postgresql://unused")
+    monkeypatch.setattr(composition, "build_worker_supabase", unavailable_database)
+    settings = Settings(
+        auth_provider="supabase",
+        supabase_url="http://localhost:54321",
+        supabase_secret_key="test-service",
+    )
+    vision = VisionSettings(data_dir=tmp_path, jwt_secret="x" * 40, gemini_api_key="")
     with pytest.raises(ConnectionError, match="database unavailable"):
-        with composition.build_motion_services(settings):
+        with composition.build_motion_services(
+            settings, vision, supabase=SimpleNamespace()
+        ):
             pass
     with FileLock(tmp_path / "motion" / ".runtime.lock", timeout=0):
         pass
 
 
 def test_shutdown_on_another_thread_releases_file_lock(tmp_path, monkeypatch):
-    @contextmanager
-    def database_connection():
-        yield SimpleNamespace(
-            execute=lambda query: SimpleNamespace(fetchone=lambda: {"locked": True}),
-            commit=lambda: None,
-        )
-
     monkeypatch.setattr(
-        composition, "MotionDatabase",
-        lambda url: SimpleNamespace(connect=database_connection),
+        composition,
+        "MotionRepository",
+        lambda db: SimpleNamespace(
+            check_schema=lambda: None,
+            recover=lambda: None,
+            start_run=None,
+            finish_run=None,
+        ),
     )
     monkeypatch.setattr(
-        composition, "MotionRepository",
-        lambda db: SimpleNamespace(recover=lambda: None, start_run=None, finish_run=None),
-    )
-    monkeypatch.setattr(
-        composition, "SupabasePhotoStore",
+        composition,
+        "SupabasePhotoStore",
         lambda *args: SimpleNamespace(close=lambda: None),
     )
     monkeypatch.setattr(
-        composition, "IngestionWorker",
-        lambda *args: SimpleNamespace(start=lambda: None, close=lambda: None, notify=None),
+        composition,
+        "IngestionWorker",
+        lambda *args: SimpleNamespace(
+            start=lambda: None, close=lambda: None, notify=None
+        ),
     )
     settings = Settings(
-        data_dir=tmp_path, vision_database_url="postgresql://unused", gemini_api_key="",
+        auth_provider="supabase",
+        supabase_url="http://localhost:54321",
+        supabase_secret_key="test-service",
     )
-    context = composition.build_motion_services(settings)
-    with ThreadPoolExecutor(max_workers=1) as startup, ThreadPoolExecutor(max_workers=1) as shutdown:
+    vision = VisionSettings(data_dir=tmp_path, jwt_secret="x" * 40, gemini_api_key="")
+    shared = SimpleNamespace(server=SimpleNamespace(), http=SimpleNamespace())
+    context = composition.build_motion_services(settings, vision, supabase=shared)
+    with (
+        ThreadPoolExecutor(max_workers=1) as startup,
+        ThreadPoolExecutor(max_workers=1) as shutdown,
+    ):
         startup.submit(context.__enter__).result(timeout=5)
         try:
             with pytest.raises(composition.Timeout):

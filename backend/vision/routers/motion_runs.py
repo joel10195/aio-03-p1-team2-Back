@@ -1,9 +1,6 @@
 from typing import Annotated
-
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from starlette.concurrency import run_in_threadpool
-
-from backend.auth import User
+from backend.common.dependencies import User
 from backend.vision.dependencies import get_motion_run_service
 from backend.vision.errors import ApplicationError
 from backend.vision.models.common import RunId
@@ -15,39 +12,39 @@ router = APIRouter(prefix="/api/motion", tags=["모션 실행"])
 
 
 @router.post("/runs", response_model=RunRead, status_code=202)
-def create_run(
+async def create_run(
     payload: RunCreate,
     user: User,
     service: Annotated[MotionRunService, Depends(get_motion_run_service)],
 ):
-    return service.create(payload, user.id)
+    return await service.create(payload, user.id)
 
 
 @router.get("/runs", response_model=list[RunRead])
-def list_runs(
+async def list_runs(
     user: User,
     service: Annotated[MotionRunService, Depends(get_motion_run_service)],
     limit: int = Query(20, ge=1, le=100),
 ):
-    return service.list(user.id, limit)
+    return await service.list(user.id, limit)
 
 
 @router.get("/runs/{run_id}", response_model=RunRead)
-def get_run(
+async def get_run(
     run_id: RunId,
     user: User,
     service: Annotated[MotionRunService, Depends(get_motion_run_service)],
 ):
-    return service.get(run_id, user.id)
+    return await service.get(run_id, user.id)
 
 
 @router.post("/runs/{run_id}/stop", response_model=RunStopRead, status_code=202)
-def stop_run(
+async def stop_run(
     run_id: RunId,
     user: User,
     service: Annotated[MotionRunService, Depends(get_motion_run_service)],
 ):
-    return service.stop(run_id, user.id)
+    return await service.stop(run_id, user.id)
 
 
 @router.post("/runs/{run_id}/frames", response_model=FrameRead, status_code=202)
@@ -69,8 +66,8 @@ async def upload_frame(
             raise ApplicationError(
                 "FRAME_TOO_LARGE", "JPEG는 5 MiB 이하여야 합니다.", 413
             )
-        return await run_in_threadpool(
-            service.submit_frame, run_id, user.id, data, sequence_no, timestamp_sec
+        return await service.submit_frame(
+            run_id, user.id, data, sequence_no, timestamp_sec
         )
     finally:
         await file.close()

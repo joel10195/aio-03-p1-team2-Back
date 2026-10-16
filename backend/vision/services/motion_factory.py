@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from backend.config import Settings
+from backend.vision.config import VisionSettings
 from backend.vision.errors import ApplicationError
 from backend.vision.models.runs import RunCreate
 from backend.vision.services.browser_motion import BrowserMotionEngine
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 
 def create_motion(
-    request: RunCreate, settings: Settings
+    request: RunCreate, settings: VisionSettings
 ) -> tuple[BrowserMotionEngine, FramePreview]:
     # 서버 시작·라우터 import 때는 카메라 모듈과 YOLO를 불러오지 않습니다.
     from motion_person import (

@@ -8,14 +8,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.admin.router import router as admin_router
-from backend.common.repositories import Repository
+from backend.common.supabase import build_supabase
 from backend.config import Settings
-from backend.database import Database
 from backend.feedback.router import router as feedback_router
 from backend.login.router import router as login_router
-from backend.login.services.security import password_hash
 from backend.notifications.router import router as notifications_router
 from backend.vision.composition import build_motion_services
+from backend.vision.config import VisionSettings
 from backend.vision.errors import ApplicationError
 from backend.vision.routers import (
     motion_analyses,
@@ -25,28 +24,33 @@ from backend.vision.routers import (
 )
 
 
-def create_app(settings: Settings | None = None):
+def create_app(
+    settings: Settings | None = None, vision_settings: VisionSettings | None = None
+):
     settings = settings or Settings()
+    vision_settings = vision_settings or VisionSettings()
 
     @asynccontextmanager
     async def lifespan(app):
         settings.prepare()
         app.state.settings = settings
-        app.state.repo = Repository(Database(settings.data_dir / "notecam.sqlite3"))
-        app.state.auth_limits = {}
-        app.state.dummy_hash = password_hash("nonexistent-user-password")
-        context = build_motion_services(settings)
-        app.state.motion = await asyncio.to_thread(context.__enter__)
-        try:
-            yield
-        finally:
-            await asyncio.to_thread(context.__exit__, None, None, None)
+        app.state.vision_settings = vision_settings
+        async with build_supabase(settings) as supabase:
+            app.state.supabase = supabase
+            context = build_motion_services(
+                settings, vision_settings, supabase=app.state.supabase
+            )
+            app.state.motion = await asyncio.to_thread(context.__enter__)
+            try:
+                yield
+            finally:
+                await asyncio.to_thread(context.__exit__, None, None, None)
 
     app = FastAPI(
         title="NoteCam 백엔드",
         version="0.1.0",
         lifespan=lifespan,
-        description="민철 담당 API. 임시 SQLite DB와 로컬 로그인으로 실행하며 추후 Supabase DB로 교체합니다.",
+        description="Supabase Auth·공용 연결과 기능별 서비스를 제공하는 NoteCam API.",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -84,7 +88,7 @@ def create_app(settings: Settings | None = None):
     def health():
         return {
             "status": "ok",
-            "database": "sqlite",
+            "database": "supabase",
             "auth_provider": settings.auth_provider,
             "version": "0.1.0",
         }

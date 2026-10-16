@@ -1,4 +1,4 @@
-"""비전 기록 저장·조회. 일반 작업은 SDK, 원자적 상태 변경은 DB RPC를 사용합니다."""
+"""백그라운드 스레드용 동기 SDK 저장소. API 요청은 AsyncMotionRepository를 사용합니다."""
 
 import uuid
 from datetime import UTC, datetime
