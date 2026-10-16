@@ -9,7 +9,9 @@ from backend.vision.models.analyses import (
     AnalysisCreate,
     AnalysisQuestionRead,
     AnalysisRead,
+    EventAnalysisRead,
 )
+from backend.vision.models.common import EventId
 from backend.vision.services.motion_analysis_service import MotionAnalysisService
 
 router = APIRouter(prefix="/api/motion", tags=["모션 분석"])
@@ -60,3 +62,12 @@ def get_analysis(
     service: Annotated[MotionAnalysisService, Depends(get_motion_analysis_service)],
 ):
     return service.get(str(analysis_id), user.id)
+
+
+@router.get("/events/{event_id}/analysis", response_model=EventAnalysisRead)
+def get_event_analysis(
+    event_id: EventId,
+    user: User,
+    service: Annotated[MotionAnalysisService, Depends(get_motion_analysis_service)],
+):
+    return service.get_event(event_id, user.id)

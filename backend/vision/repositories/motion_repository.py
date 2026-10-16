@@ -45,6 +45,8 @@ class MotionRepository:
         self._rows(
             "SELECT user_id,question,updated_at FROM motion_analysis_questions LIMIT 0"
         )
+        self._rows("SELECT final_part_index FROM motion_events LIMIT 0")
+        self._rows("SELECT event_id,sources FROM motion_event_analyses LIMIT 0")
 
     def get_question(self, owner_id: str) -> DataObject | None:
         rows = self._rows(
@@ -168,6 +170,11 @@ class MotionRepository:
                 "WHERE status='running'",
                 (stamp,),
             )
+            connection.execute(
+                "UPDATE motion_event_analyses SET status='failed',finished_at=%s,error_message='서버 재시작으로 사건 분석 결과를 확인하지 못했습니다.' "
+                "WHERE status='running'",
+                (stamp,),
+            )
 
     def list_runs(self, owner_id: str, limit: int) -> list[DataObject]:
         return self._rows(
@@ -229,6 +236,12 @@ class MotionRepository:
             if connection.execute(
                 "SELECT id FROM motion_parts WHERE id=%s", (part_id,)
             ).fetchone():
+                # 기존 DB에도 로컬 manifest 재접수로 종료 순번을 복구합니다.
+                if bundle.episode_end:
+                    connection.execute(
+                        "UPDATE motion_events SET capture_state='closed',final_part_index=%s WHERE id=%s",
+                        (bundle.part_index, bundle.event_id),
+                    )
                 return part_id
             # 상태 확인부터 사건 등록까지 실행 행을 잠급니다. finish_run의 UPDATE와
             # 직렬화해 종료 처리 뒤 collecting 사건이 새로 삽입되는 것을 막습니다.
@@ -260,8 +273,8 @@ class MotionRepository:
             )
             if bundle.episode_end:
                 connection.execute(
-                    "UPDATE motion_events SET capture_state='closed' WHERE id=%s",
-                    (bundle.event_id,),
+                    "UPDATE motion_events SET capture_state='closed',final_part_index=%s WHERE id=%s",
+                    (bundle.part_index, bundle.event_id),
                 )
             metadata = {
                 name: getattr(bundle, name)
@@ -316,6 +329,13 @@ class MotionRepository:
         self, part_id: str, model_name: str, default_question: str
     ) -> None:
         with self.database.connect() as connection:
+            # 사건의 질문·모델을 첫 자동 분석에 맞춥니다. 중간에 질문을 수정해도
+            # 같은 사건의 묶음들이 서로 다른 조건으로 분석되지 않습니다.
+            event = connection.execute(
+                "SELECT e.id FROM motion_events e JOIN motion_parts p ON p.event_id=e.id "
+                "WHERE p.id=%s FOR UPDATE OF e",
+                (part_id,),
+            ).fetchone()
             connection.execute(
                 "SELECT id FROM motion_parts WHERE id=%s FOR UPDATE", (part_id,)
             )
@@ -325,19 +345,27 @@ class MotionRepository:
                 (part_id,),
             ).fetchone()
             if not exists:
+                previous = connection.execute(
+                    "SELECT a.question,a.model_name FROM motion_analyses a "
+                    "JOIN motion_parts p ON p.id=a.part_id WHERE p.event_id=%s AND a.origin='auto' "
+                    "ORDER BY p.part_index LIMIT 1",
+                    (event["id"],),
+                ).fetchone()
                 row = connection.execute(
                     "SELECT q.question FROM motion_parts p JOIN motion_events e ON e.id=p.event_id "
                     "JOIN motion_runs r ON r.id=e.run_id JOIN cameras c ON c.id=r.camera_id "
                     "LEFT JOIN motion_analysis_questions q ON q.user_id=c.owner_id WHERE p.id=%s",
                     (part_id,),
                 ).fetchone()
-                # 등록 시점의 질문을 복사해 두므로 나중에 질문을 수정해도 이 이력은 바뀌지 않습니다.
+                # 사건의 첫 자동 분석 등록 시점에 질문을 고정합니다.
                 self._insert_analysis(
                     connection,
                     part_id,
                     "auto",
-                    row["question"] or default_question,
-                    model_name,
+                    previous["question"]
+                    if previous
+                    else row["question"] or default_question,
+                    previous["model_name"] if previous else model_name,
                 )
 
     @staticmethod
@@ -391,6 +419,83 @@ class MotionRepository:
         with self.database.connect() as connection:
             connection.execute(
                 "UPDATE motion_analyses SET status=%s,result=%s,error_message=%s,finished_at=%s,latency_ms=%s WHERE id=%s AND status='running'",
+                (
+                    "succeeded" if result is not None else "failed",
+                    encode(result) if result is not None else None,
+                    error_message,
+                    now(),
+                    latency_ms,
+                    analysis_id,
+                ),
+            )
+
+    @staticmethod
+    def _event_part_analyses(connection: Connection, event_id: str) -> list[DataObject]:
+        return [
+            decode(row)
+            for row in connection.execute(
+                "SELECT p.id AS part_id,p.part_index,p.metadata,a.id AS analysis_id,"
+                "a.question,a.model_name,a.status,a.result,a.error_message,"
+                "a.created_at,a.finished_at,a.latency_ms "
+                "FROM motion_parts p LEFT JOIN motion_analyses a ON a.part_id=p.id AND a.origin='auto' "
+                "WHERE p.event_id=%s ORDER BY p.part_index",
+                (event_id,),
+            )
+        ]
+
+    def event_part_analyses(self, event_id: str) -> list[DataObject]:
+        with self.database.connect() as connection:
+            return self._event_part_analyses(connection, event_id)
+
+    def get_event_synthesis(self, event_id: str) -> DataObject | None:
+        rows = self._rows(
+            "SELECT * FROM motion_event_analyses WHERE event_id=%s", (event_id,)
+        )
+        return rows[0] if rows else None
+
+    def claim_event_analysis(self) -> DataObject | None:
+        """마지막 순번까지 모든 자동 분석이 확정된 사건만 한 번 접수합니다."""
+        with self.database.connect() as connection:
+            event = connection.execute(
+                "SELECT e.id FROM motion_events e WHERE e.capture_state='closed' "
+                "AND e.final_part_index>1 "
+                "AND NOT EXISTS (SELECT 1 FROM motion_event_analyses s WHERE s.event_id=e.id) "
+                "AND (SELECT count(*) FROM motion_parts p WHERE p.event_id=e.id)=e.final_part_index "
+                "AND (SELECT max(p.part_index) FROM motion_parts p WHERE p.event_id=e.id)=e.final_part_index "
+                "AND NOT EXISTS (SELECT 1 FROM motion_parts p "
+                "LEFT JOIN motion_analyses a ON a.part_id=p.id AND a.origin='auto' "
+                "WHERE p.event_id=e.id AND (a.id IS NULL OR a.status NOT IN ('succeeded','failed'))) "
+                "ORDER BY e.detected_at,e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED"
+            ).fetchone()
+            if event is None:
+                return None
+            sources = self._event_part_analyses(connection, event["id"])
+            return decode(
+                connection.execute(
+                    "INSERT INTO motion_event_analyses(id,event_id,question,model_name,sources,status,created_at) "
+                    "VALUES (%s,%s,%s,%s,%s,'running',%s) ON CONFLICT (event_id) DO NOTHING RETURNING *",
+                    (
+                        str(uuid.uuid4()),
+                        event["id"],
+                        sources[0]["question"],
+                        sources[0]["model_name"],
+                        encode(sources),
+                        now(),
+                    ),
+                ).fetchone()
+            )
+
+    def finish_event_analysis(
+        self,
+        analysis_id: str,
+        result: DataObject | None,
+        error_message: str | None,
+        latency_ms: int,
+    ) -> None:
+        with self.database.connect() as connection:
+            connection.execute(
+                "UPDATE motion_event_analyses SET status=%s,result=%s,error_message=%s,finished_at=%s,latency_ms=%s "
+                "WHERE id=%s AND status='running'",
                 (
                     "succeeded" if result is not None else "failed",
                     encode(result) if result is not None else None,

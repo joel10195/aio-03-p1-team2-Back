@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from backend.vision.errors import ApplicationError
+from backend.vision.models.common import DataObject
 from backend.vision.repositories.motion_repository import MotionRepository
 from backend.vision.services.gemini_service import GeminiAnalyzer
 from backend.vision.services.motion_files import LocalFileStore
@@ -123,6 +124,10 @@ class AnalysisWorker:
         self._thread.start()
 
     def process_one(self) -> bool:
+        event_job = self.repository.claim_event_analysis()
+        if event_job is not None:
+            self._process_event(event_job)
+            return True
         job = self.repository.claim_analysis()
         if job is None:
             return False
@@ -152,6 +157,28 @@ class AnalysisWorker:
             job["id"], result, error_message, round((time.monotonic() - started) * 1000)
         )
         return True
+
+    def _process_event(self, job: DataObject) -> None:
+        started = time.monotonic()
+        result = None
+        error_message = None
+        try:
+            if any(s["status"] != "succeeded" for s in job["sources"]):
+                raise ApplicationError(
+                    "INCOMPLETE_EVENT_ANALYSIS",
+                    "일부 묶음의 분석이 실패해 사건 전체 분석을 완료하지 못했습니다.",
+                )
+            result = self.analyzer.synthesize(job).model_dump(mode="json")
+        except Exception as exc:
+            error_message = (
+                exc.message
+                if isinstance(exc, ApplicationError)
+                else "사건 전체 분석을 완료하지 못했습니다."
+            )
+            logger.exception("Motion event analysis failed: %s", job["id"])
+        self.repository.finish_event_analysis(
+            job["id"], result, error_message, round((time.monotonic() - started) * 1000)
+        )
 
     def _run(self) -> None:
         while not self._stop.is_set():

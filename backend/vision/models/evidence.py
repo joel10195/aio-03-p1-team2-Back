@@ -23,6 +23,7 @@ class EventRead(BaseModel):
     run_id: str
     detected_at: datetime
     capture_state: Literal["collecting", "closed", "interrupted"]
+    final_part_index: int | None = None
 
 
 class PartRead(BaseModel):

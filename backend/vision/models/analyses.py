@@ -21,7 +21,7 @@ class AnalysisCreate(RequestModel):
 
 class AnalysisResult(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    # true는 질문 조건이 이번 사진 묶음에서 확인됐다는 뜻입니다.
+    # true는 질문 조건이 해당 묶음 또는 사건의 분석 근거에서 확인됐다는 뜻입니다.
     matched: bool
     analysis: str = Field(min_length=1, max_length=2000)
 
@@ -49,5 +49,22 @@ class AnalysisRead(BaseModel):
     result: AnalysisResult | None = None
     error_message: str | None = None
     created_at: datetime
+    finished_at: datetime | None = None
+    latency_ms: int | None = None
+
+
+class EventAnalysisRead(BaseModel):
+    event_id: str
+    status: Literal[
+        "collecting", "waiting", "interrupted", "running", "succeeded", "failed"
+    ]
+    # part는 한 묶음 결과 재사용, synthesis는 모든 묶음의 결과를 종합한 분석입니다.
+    basis: Literal["part", "synthesis"] | None = None
+    analysis_id: str | None = None
+    question: str | None = None
+    model_name: str | None = None
+    result: AnalysisResult | None = None
+    error_message: str | None = None
+    created_at: datetime | None = None
     finished_at: datetime | None = None
     latency_ms: int | None = None
