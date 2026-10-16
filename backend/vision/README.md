@@ -1,0 +1,261 @@
+# 비전 Supabase 연결
+
+비전 데이터는 PostgreSQL의 `motion_*` 테이블 7개(촬영·묶음 분석 기록 5개 + 사건 종합 분석 1개 + 사용자별 질문 1개), JPEG 원본은 private Storage의
+`motion-evidence` bucket에 저장합니다. 질문 저장·감지 제어·사진 조회·분석·미리보기 API를 제공합니다.
+
+## 팀 서버에 연결
+
+1. `uv sync`로 의존성을 설치합니다. DB 접근에는 Supabase Python SDK를 사용합니다.
+2. 팀 공용 `public.cameras(id UUID, owner_id UUID)`와 본인 카메라 조회 RLS를 먼저 준비합니다.
+3. `repositories/schema.sql`을 해당 Supabase DB에 한 번 적용합니다.
+   테이블·컬럼별 설명, 비전 RLS, private bucket 설정이 들어 있습니다.
+   설치 후 `repositories/verify.sql`을 실행해 테이블 7개·RLS·읽기/쓰기 권한·버킷·서버 전용 RPC 8개를 확인합니다.
+4. 서버 환경에 아래 값을 설정하고 기존 `backend.main:app`을 실행합니다.
+
+```dotenv
+AUTH_PROVIDER=supabase
+SUPABASE_URL=https://프로젝트.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+SUPABASE_SECRET_KEY=sb_secret_...
+VISION_ENABLED=true
+```
+
+프로젝트의 **Settings > API Keys**에서 publishable·secret 키를 복사합니다.
+Publishable 키는 사용자 인증·조회에, Secret 키는 서버의 DB·Storage 요청에 사용합니다.
+secret 키는 브라우저에 전달하지 않습니다. API 키는 `apikey` 헤더로 보내고,
+로그인한 사용자의 access token만 `Authorization: Bearer`에 보냅니다.
+기존 `SUPABASE_ANON_KEY`·`SUPABASE_SERVICE_ROLE_KEY` 환경 변수도 호환되지만,
+새 변수에 값이 있으면 새 변수를 우선합니다. SQL의 `anon`·`service_role`은
+키 종류가 아니라 DB 권한 역할 이름이므로 변경하지 않습니다.
+
+`VISION_ENABLED=true`이면 비전 기능을 실행하며 설치된 테이블·RPC를 검사합니다.
+`VISION_ENABLED=false`이면 비전 DB에 요청하지 않고 공용 서버만 실행합니다.
+공용 서버의 Supabase URL·Publishable 키·Secret 키는 두 경우 모두 필요합니다.
+앱 실행에는 PostgreSQL 연결 주소나 DB 비밀번호가 필요하지 않습니다.
+스키마는 서버 기동 때 자동 변경하지 않습니다. 사용할 YOLO 가중치 파일의 경로는
+`MOTION_MODEL_PATH`에 지정합니다. 가중치 파일은 저장소에 포함하지 않습니다.
+
+비전은 **같은 Supabase DB의 `public.cameras`**에 등록된 카메라를 참조합니다.
+팀 공용 카메라 API도 해당 테이블을 사용하도록 연결해야 합니다.
+인증은 `backend.common.dependencies.get_user`의 Supabase 검증을 사용합니다.
+백엔드 `/api/auth/login`에 기존 Supabase 사용자의 이메일·비밀번호를 보내 로그인합니다. 반환된 access token을 비전 API에도 사용합니다.
+
+공용 연결은 `backend/common/supabase.py`, 사용자 인증·요청별 SDK는
+`backend/common/dependencies.py`의 `UserContext`를 사용합니다.
+비전 설정은 `backend/vision/config.py`의 `VisionSettings`로 분리합니다.
+`VISION_DATA_DIR`이 없으면 기존 `DATA_DIR`을 읽으며, 미리보기 서명 키는
+`VISION_PREVIEW_SECRET`을 사용합니다. 기존 `JWT_SECRET`도 호환됩니다.
+동시 카메라 한도는 `MOTION_MAX_ACTIVE_RUNS`로 지정하며 기본값은 **4대**입니다.
+이는 서버 전체 한도이며, 같은 카메라의 중복 감지는 제한합니다.
+
+## SDK·RPC 접근 범위
+
+일반 조회·저장은 `.table()`을 사용합니다. 묶음·사진 등록, 분석 접수·선점,
+종료·재시작 복구와 조건부 시작 상태 변경은 설치 SQL의 RPC 8개로 처리합니다.
+RPC는 `SECURITY INVOKER`이며 `service_role`만 실행할 수 있습니다.
+사용자 조회는 Publishable 키와 해당 요청의 사용자 JWT로 RLS를 적용합니다.
+FastAPI가 인증·소유권을 확인한 저장 요청과 자동 작업은 서버 Secret 키를 사용합니다.
+API는 `AsyncMotionRepository`와 비동기 SDK를 사용합니다. 라우터·서비스·저장소가
+`async def`와 `await`로 연결되며, 사진 다운로드도 공용 비동기 풀에서 처리합니다.
+SDK는 요청별 헤더를 사용하고 인증 정보가 없는 비동기 HTTP 연결 풀만 공유합니다.
+감지·업로드·AI 분석 스레드는 `MotionRepository`와 별도 동기 풀을 사용합니다.
+API용 AsyncClient는 서버 이벤트 루프에서 사용하고, 이미지 변환·모델 준비는 스레드에 맡깁니다.
+
+**같은 DB에는 FastAPI 서버 1개·worker 1개로 운영합니다.** 감지와 작업자는
+해당 프로세스가 소유합니다. 파일 잠금은 같은 `DATA_DIR`의 중복 실행만 막으며,
+다른 PC나 다른 데이터 폴더의 서버 실행까지 막지는 않습니다.
+원격 운영 DB를 쓰는 `dev` 서버와 운영 서버를 동시에 실행하지 마세요.
+이전 DB 세션 잠금은 HTTP 기반 SDK 연결에서는 사용하지 않습니다.
+
+## 개발 환경 선택
+
+| 실행 환경 | 선택하는 파일 | 연결 대상 |
+| --- | --- | --- |
+| `APP_ENV=dev-local` | `.env.dev.local` | Docker 없는 로컬 CLI native Supabase |
+| `APP_ENV=dev` | `.env.dev` | 기존 원격 운영 Supabase 프로젝트 |
+
+설정 우선순위는 **실행 환경 변수 → 선택한 프로필 파일 → 공통 `.env` → 코드 기본값**입니다.
+공통 `.env`의 Gemini 키는 두 프로필에서 함께 사용할 수 있습니다.
+두 개발 프로필 모두 Supabase URL·Publishable 키·Secret 키를 요구합니다.
+`dev-local`은 로컬 주소만, `dev`는 원격 주소만 허용합니다.
+선택한 파일이 없거나 필수 접속 정보가 비어 있으면 명시적으로 오류를 반환합니다.
+`APP_ENV`를 지정하지 않으면 기존 `.env` 사용 방식이 유지됩니다.
+
+로컬 개발은 기존 native 스택을 확인하고 연결 정보를 생성합니다.
+실제 키가 있는 `.env.dev.local`과 `.env.dev`는 모두 Git에서 제외합니다.
+
+```bash
+supabase stack list --workdir backend/vision/.local
+uv run python -m scripts.configure_dev --stack-id <기존_스택_ID>
+APP_ENV=dev-local uv run uvicorn backend.main:app --reload --no-access-log
+```
+
+`configure_dev`는 서비스를 새로 만들지 않고 기존 스택의 현재 주소·키를 읽어 `.env.dev.local`에 저장합니다.
+같은 명령을 다시 실행해도 파일에 추가한 Gemini 설정은 보존됩니다.
+CLI는 Git 분기별로 기본 스택을 구분하므로 분기를 바꾼 뒤에는 저장한 `SUPABASE_STACK_ID`로
+같은 스택을 지정해야 기존 개발 데이터를 재사용할 수 있습니다.
+
+원격 개발은 `.env.dev.example`을 `.env.dev`로 복사하고 운영 프로젝트의
+`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`를 설정합니다.
+원격 모드에서 만든 데이터는 해당 운영 Supabase에 저장됩니다.
+
+```bash
+APP_ENV=dev uv run uvicorn backend.main:app --reload --no-access-log
+```
+
+```bash
+supabase stack start --workdir backend/vision/.local --stack-id <기존_스택_ID> --runtime native --eager
+supabase stack status --workdir backend/vision/.local --stack-id <기존_스택_ID>
+```
+
+개인 카메라 테스트 화면이 설치된 환경에서는 같은 개발 설정으로 아래 진입점을 사용할 수 있습니다.
+
+```bash
+APP_ENV=dev-local uv run uvicorn backend.vision.local_main:app --host 127.0.0.1 --port 8001 --no-access-log
+```
+
+`local_main.py`와 `.local/`은 개인 테스트용이며 팀 저장소에서 제외됩니다.
+DB 스키마 변경은 자동 실행하지 않습니다. 로컬 DB에 `repositories/schema.sql`을 적용한 뒤 서버를 재시작합니다.
+
+## 브라우저 카메라 입력(React·휴대폰)
+
+서버가 웹캠을 여는 방식 대신 브라우저에서 JPEG를 보냅니다. 기존 모션 패키지는 수정하지 않았습니다.
+
+```text
+getUserMedia → 원본 해상도 JPEG, 10fps 목표 → 실행별 최신 1장 대기
+→ FrameProcessor → 감지 전 3초 / 마지막 움직임 후 3초 사진 묶음
+→ 기존 Supabase 저장 → 분석 대기열 → Gemini의 matched·analysis
+```
+
+- `POST /api/motion/runs`에 `camera_id`와 감지 설정을 보냅니다. 서버 웹캠 번호인 `camera`는 제거했습니다.
+- `POST /api/motion/runs/{run_id}/frames`에 로그인 Bearer 토큰과 multipart를 보냅니다.
+  `file`: JPEG, `sequence_no`: 0부터 증가하는 번호, `timestamp_sec`: 촬영 시작 후 상대 초입니다.
+  원본 해상도는 유지하며 프레임당 5 MiB·1,600만 픽셀까지 받습니다. 서버 분석은 기존 가로 최대 960을 유지합니다.
+- 응답은 HTTP 202와 `{ "sequence_no": 0, "accepted": true, "reason": "accepted" }`입니다.
+  입력이 10fps를 초과하면 `accepted: false, reason: "rate_limited"`로 버립니다. 새 프레임을 계속 보내면 됩니다.
+- 같은 실행의 번호·촬영 시간은 증가해야 합니다. 409 응답은 순서 오류·해상도 변경·종료된 실행을 뜻합니다.
+  첫 촬영 상대 시간은 0부터 시작하고, 이후 서버 시간 흐름과 5초 이상 어긋난 프레임은 거절합니다.
+- 한 요청이 끝난 후 다음 프레임을 전송합니다. 서버가 느리면 실제 처리 fps는 낮아지고, 대기 중인 오래된 프레임은 최신 1장으로 교체합니다.
+  전체 원본 영상은 저장하지 않으며, 사진 묶음에 선정된 사진만 기존 방식으로 저장합니다.
+- 모델 준비 후 입력이 10초간 없으면 실패로 종료합니다. 첫 처리 프레임부터 촬영 시간을 세어 모델 준비 시간이 워밍업 시간을 소진하지 않게 합니다. 입력 중단·중지 시 마지막 묶음은 확보된 사진만 저장하고 이후 문맥은 불완전으로 표시합니다.
+- 카메라별 활성 실행 1개, 서버 프로세스당 동시 카메라는 `MOTION_MAX_ACTIVE_RUNS`(기본 4대)로 제한합니다. 감지기·추적·3초 버퍼는 실행별로 분리합니다.
+  Redis 없이 **Uvicorn worker 1개**를 사용합니다. Gemini는 기존 단일 작업자가 순서대로 분석합니다.
+- 사용자·카메라 컬럼은 중복 추가하지 않습니다. `motion_runs.camera_id → cameras.owner_id`로 모든 조회·제어·프레임 입력의 권한을 확인합니다.
+- 기존 DB에도 수정된 `repositories/schema.sql`을 다시 적용해야 카메라별 활성 실행 인덱스가 반영됩니다. 자동 적용하지 않습니다.
+
+휴대폰도 가능합니다. 개발 PC의 `http://192.168...` 주소는 카메라 보안 조건을 충족하지 않으므로
+휴대폰이 접근할 수 있는 HTTPS 주소가 필요합니다. 휴대폰의 로그인 요청도 백엔드 인증 API로 보냅니다. 프론트와 API를 같은 HTTPS 출처로 연결하면 공용 CORS 수정이 필요 없습니다.
+카메라 권한을 허용해야 하며 탭 종료·새로고침·화면 잠금·절전·백그라운드 제한으로 입력이 끊길 수 있습니다.
+브라우저 입력은 창을 닫아도 유지되는 24시간 촬영을 보장하지 않습니다.
+
+## 사용자별 자동 분석 질문
+
+`motion_analysis_questions`는 `user_id`(사용자 PK를 참조하는 PK·FK), `question`,
+`updated_at` 세 컬럼으로 사용자마다 질문 하나를 저장합니다.
+
+`GET /api/motion/question`으로 내 질문을 읽고, `PUT /api/motion/question`에
+`{"question": "사람이 들어왔나요?"}`를 보내 저장합니다. 사용자 ID는 로그인 정보에서 정합니다.
+아직 저장하지 않은 사용자는 서버 기본 질문과 `updated_at: null`을 받습니다.
+
+질문 저장 API는 감지 중에도 사용할 수 있습니다.
+사건의 첫 자동 분석을 등록하는 시점에 현재 질문과 모델을 고정하고
+해당 사건의 모든 묶음에 같은 질문·모델을 사용합니다. 질문 수정은 이후 새 사건부터 적용합니다.
+`motion_analyses.question`에 복사한 기존 대기·완료 이력은 질문 수정의 영향을 받지 않습니다.
+현재 질문이 없다면 비전 기본 질문을 사용하며, 수동 재분석은 요청 본문의 질문을 사용합니다.
+감지 시작과 질문 저장은 별도 API로 처리합니다.
+
+## Gemini SDK 분석 설정
+
+분석에는 공식 `google-genai` Python SDK를 사용합니다. 프로젝트 루트의 `.env`에
+`GEMINI_API_KEY`를 입력하고 서버를 재시작합니다. `.env`는 Git에서 제외됩니다.
+
+```dotenv
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.8-flash
+```
+
+키가 비어 있으면 감지·사진 저장은 동작하고 분석은 queued 상태로 기다립니다.
+키를 넣고 재시작하면 기존 대기 묶음부터 처리합니다. 각 분석에 저장된 모델 이름과
+질문, 검증한 JPEG를 `generate_content`에 전달하고 JSON 결과를 검증한 뒤 DB에 저장합니다.
+SDK의 유료 요청 자동 재시도는 끄며 실패는 기존 분석 이력에 남깁니다.
+
+Gemini 결과는 다음 두 필드만 받습니다. 이전 결과 형식의 변환·조회 호환 처리는 제공하지 않습니다.
+
+```json
+{"matched": true, "analysis": "사람이 진열대의 물건을 가방에 넣는 행동이 확인됩니다."}
+```
+
+- `matched`: 이번 사진 묶음에서 저장된 질문의 조건을 확인했으면 true입니다.
+  조건 미충족 또는 근거 부족은 false이며, `analysis`에 관찰 내용과 이유를 적습니다.
+- `analysis`: 한국어 분석 설명(1~2,000자)입니다.
+- false 판정도 분석 작업은 `succeeded`입니다. 통신·모델 오류는 `failed`와 `result: null`로 기록합니다.
+- 카메라 감지와 분석은 별도 스레드로 실행합니다. 분석은 한 묶음씩 처리합니다.
+
+## 사건 전체 분석
+
+묶음별 자동 분석은 촬영 중에도 계속 실행합니다. 사건이 끝나고 마지막 순번까지
+모든 묶음의 자동 분석이 확정되면 아래 규칙으로 사건 결과를 제공합니다.
+
+- 묶음 1개: 해당 자동 분석 결과를 재사용합니다. 추가 Gemini 호출이나 종합 분석 행을 만들지 않습니다.
+- 묶음 2개 이상: 시간순 묶음 정보와 각 자동 분석 결과를 Gemini에 한 번 보내 사건을 종합합니다.
+  결과는 `motion_event_analyses`에 별도로 저장하며, 사용한 입력 기록도 고정 사본으로 보존합니다.
+- 전체 분석은 **개별 분석 기록의 종합**입니다. 원본 사진 전체를 다시 보내는 방식이 아니므로
+  사진 합계 12 MiB 제한과 별개입니다. 개별 분석이 놓친 행동은 종합에서도 놓칠 수 있습니다.
+  종합 입력은 UTF-8 기준 512 KiB까지 허용하며 초과하면 일부 구간을 버리지 않고 실패로 기록합니다.
+- 묶음 하나라도 실패하면 전체 결과도 실패로 기록하고 종합 Gemini 요청은 보내지 않습니다.
+  수동 재분석 결과는 자동 종합의 입력을 대체하지 않습니다.
+- 질문·모델이 다른 과거 묶음은 섞어 종합하지 않습니다. 실패 사유를 남깁니다.
+- 사건 종료 순번 `motion_events.final_part_index`를 저장해 마지막 묶음이 먼저 등록되어도
+  누락된 앞 묶음과 분석 완료를 기다립니다. 사건당 종합 분석은 한 번만 접수하며 자동 재시도하지 않습니다.
+- 종료 표시가 없는 중단 사건은 `interrupted`로 반환합니다. 확보한 묶음의 개별 결과는 계속 조회할 수 있습니다.
+
+`GET /api/motion/events/{event_id}/analysis`는 로그인한 소유자의 사건 결과를 반환합니다.
+
+```json
+{
+  "event_id": "실행ID_e000001",
+  "status": "succeeded",
+  "basis": "synthesis",
+  "analysis_id": "종합분석UUID",
+  "question": "물건을 들고 나갔나요?",
+  "model_name": "사건에 고정된 모델",
+  "result": {"matched": true, "analysis": "개별 기록을 종합한 사건 흐름과 판단 이유"}
+}
+```
+
+`basis`는 단일 묶음 재사용이면 `part`, 여러 묶음의 종합이면 `synthesis`입니다.
+`status`는 `collecting`(촬영 중), `waiting`(업로드·묶음 분석·종합 접수 대기),
+`running`, `succeeded`, `failed`, `interrupted` 중 하나입니다.
+`matched: false`인 성공과 `result: null`인 실패를 구분해야 합니다.
+
+기존 DB에는 수정된 `repositories/schema.sql`을 다시 적용한 뒤 서버를 시작합니다.
+새 컬럼·테이블은 데이터 삭제 없이 추가됩니다. 기존 사건의 마지막 순번은 서버의
+로컬 `event.json` 재접수로 복구하며, 종료 manifest가 없는 과거 사건은 임의로 완료 처리하지 않습니다.
+
+## 사진 저장과 복구
+
+```text
+브라우저 프레임 → 로컬 JPEG + event.json 게시 → DB에 pending 사진 등록
+     → private Storage 업로드 → 원본 크기·SHA-256 확인 → ready
+     → 묶음 전체 ready 확인 → 자동 분석 queued 등록
+```
+
+- 사진에 추가한 필드는 `upload_status`, `byte_size`, `sha256` 세 개입니다.
+  소유자는 기존 카메라에서 확인하며 비전 테이블에 owner_id를 반복 저장하지 않습니다.
+- 업로드는 감지 스레드와 분리됩니다. 장애 때 촬영을 계속하고 파일을 보존합니다.
+- 같은 경로에 다른 내용을 덮어쓰지 않습니다. 응답만 유실되면 기존 원본을 대조합니다.
+- 서버 시작 때 완성된 `event.json`을 다시 접수합니다. 실패한 업로드는 기존 작업자가
+  30초 간격으로 재확인합니다. 별도 테이블·스케줄러·메시지 브로커는 없습니다.
+- pending 사진은 다운로드·분석할 수 없습니다. JPEG 다운로드와 Gemini 입력은
+  Storage 원본의 크기·해시를 검사합니다. Gemini에는 JPEG 바이트만 전달합니다.
+- 실행 중 서버가 종료되면 실행과 미확정 분석을 실패로 정리합니다.
+  사진 복구는 감지 재시작과 별개입니다. 감지와 유료 AI 호출을 자동 재실행하지 않습니다.
+- 개발 단계에서는 ready가 된 로컬 원본도 보존합니다. 보관 기간·디스크 정리는 후속 작업입니다.
+
+상시 감지는 브라우저 토큰 만료 후에도 저장해야 하므로 서버 작업자는
+DB와 Storage에 서버 전용 Secret 키를 사용합니다. 이 키의 `service_role` 권한은 RLS를 우회합니다.
+따라서 FastAPI는 기존 인증 후 **모든 사용자 조회·시작·중지·재분석의 소유권을 검사**합니다.
+사용자 JWT로 직접 접근하는 Data API/Storage에도 본인 자료 읽기 RLS를 적용합니다.
+서버 Secret 키는 프런트·Git·API 응답·Gemini에 전달하지 않습니다.
+수업의 사용자 토큰만 사용하는 업로드 방식과 이 서버 작업자 방식은 이 부분이 다릅니다.
+관련 설명은 [Supabase Storage 접근 제어 공식 문서](https://supabase.com/docs/guides/storage/security/access-control)에 있습니다.

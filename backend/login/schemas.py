@@ -1,20 +1,27 @@
-"""login 요청·응답 모델."""
+"""Supabase 로그인 요청과 토큰 응답."""
 
-from pydantic import BaseModel, Field
-from backend.common.schemas import InputModel
+from uuid import UUID
 
-
-class Register(InputModel):
-    username: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9_]+$")
-    password: str = Field(min_length=10, max_length=128)
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
 
 
-class Login(InputModel):
-    username: str
-    password: str = Field(min_length=1, max_length=128)
+class Login(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+    password: SecretStr = Field(min_length=1, max_length=128)
 
 
 class TokenResponse(BaseModel):
     access_token: str
-    token_type: str = "bearer"
+    refresh_token: str
     expires_in: int
+    token_type: str = "bearer"
+
+
+class Register(Login):
+    password: SecretStr = Field(min_length=10, max_length=128)
+
+
+class RegisterResponse(BaseModel):
+    user_id: UUID
+    email_confirmation_required: bool

@@ -1,28 +1,57 @@
-"""로컬 인증 모드와 로그인 요청 제한."""
+"""Supabase에 로그인하고 발급된 토큰을 반환합니다."""
 
-import time
-from collections import deque
+import httpx
 from fastapi import HTTPException
+from supabase import AsyncClient
+from supabase_auth.errors import AuthApiError, AuthError, AuthWeakPasswordError
+
+from backend.login.schemas import Login, Register, RegisterResponse, TokenResponse
 
 
-def local_only(request):
-    if request.app.state.settings.auth_provider != "local":
-        raise HTTPException(
-            400, "Supabase Auth 로그인/회원가입은 React Supabase SDK에서 진행하세요."
-        )
+async def login(client: AsyncClient, payload: Login) -> TokenResponse:
+    try:
+        result = await client.auth.sign_in_with_password({
+            "email": str(payload.email), "password": payload.password.get_secret_value(),
+        })
+    except AuthApiError as exc:
+        if exc.status == 429:
+            raise HTTPException(429, "잠시 후 다시 시도하세요.") from exc
+        if exc.status >= 500:
+            raise HTTPException(503, "인증 서버에 연결할 수 없습니다.") from exc
+        if exc.code == "email_not_confirmed":
+            raise HTTPException(403, "이메일 인증 후 로그인하세요.") from exc
+        raise HTTPException(401, "이메일 또는 비밀번호를 확인하세요.") from exc
+    except (AuthError, httpx.RequestError) as exc:
+        raise HTTPException(503, "인증 서버에 연결할 수 없습니다.") from exc
+    if result.session is None:
+        raise HTTPException(401, "로그인 결과를 확인할 수 없습니다.")
+    return TokenResponse(
+        access_token=result.session.access_token,
+        refresh_token=result.session.refresh_token,
+        expires_in=result.session.expires_in,
+        token_type=result.session.token_type,
+    )
 
 
-def rate_limit(request):
-    # 로컬 개발용 간단한 IP별 제한. 공개 서비스 전에는 공유 저장소 기반 제한으로 바꾸세요.
-    stamp = time.monotonic()
-    key = request.client.host if request.client else "unknown"
-    buckets = request.app.state.auth_limits
-    for ip in list(buckets):
-        if not buckets[ip] or stamp - buckets[ip][-1] > 60:
-            del buckets[ip]
-    bucket = buckets.setdefault(key, deque())
-    while bucket and stamp - bucket[0] > 60:
-        bucket.popleft()
-    if len(bucket) >= 20:
-        raise HTTPException(429, "1분 후 다시 시도하세요.")
-    bucket.append(stamp)
+async def register(client: AsyncClient, payload: Register) -> RegisterResponse:
+    try:
+        result = await client.auth.sign_up({
+            "email": str(payload.email), "password": payload.password.get_secret_value(),
+        })
+    except AuthApiError as exc:
+        if exc.status == 429:
+            raise HTTPException(429, "잠시 후 다시 시도하세요.") from exc
+        if exc.status >= 500:
+            raise HTTPException(503, "인증 서버에 연결할 수 없습니다.") from exc
+        if exc.code in {"user_already_exists", "email_exists"}:
+            raise HTTPException(409, "이미 가입된 이메일입니다.") from exc
+        raise HTTPException(400, "회원가입 정보를 확인하세요.") from exc
+    except AuthWeakPasswordError as exc:
+        raise HTTPException(400, "비밀번호가 가입 조건을 충족하지 않습니다.") from exc
+    except (AuthError, httpx.RequestError) as exc:
+        raise HTTPException(503, "인증 서버에 연결할 수 없습니다.") from exc
+    if result.user is None:
+        raise HTTPException(502, "회원가입 결과를 확인할 수 없습니다.")
+    return RegisterResponse(
+        user_id=result.user.id, email_confirmation_required=result.session is None,
+    )

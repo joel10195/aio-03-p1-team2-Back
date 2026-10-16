@@ -1,6 +1,15 @@
 .venv/
 .env
+.env.*
+!.env.example
+!.env.*.example
 __pycache__/
 .pytest_cache/
 data/
 *.pyc
+*.sql
+backend/vision/repositories/schema.sql
+tests/*
+# 웹 테스트가 공유하는 Supabase Auth fixture
+!tests/conftest.py
+!tests/test_auth_api.py
