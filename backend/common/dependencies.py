@@ -13,6 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from supabase import AsyncClient
 
 from backend.common.supabase import SupabaseResources
+from backend.users.repository import ProfileRepository
 
 
 bearer = HTTPBearer(auto_error=False)
@@ -83,12 +84,12 @@ async def get_user_context(
             raise ValueError("invalid expiry")
         if expires <= time.time():
             raise HTTPException(401, "로그인 토큰이 만료되었습니다.")
-        metadata = user.get("app_metadata") or {}
-        if not isinstance(metadata, dict):
-            raise ValueError("invalid app metadata")
+        profile = await ProfileRepository(resources.server).get_or_create(user_id)
+        if profile["status"] != "active":
+            raise HTTPException(403, "비활성화된 계정입니다.")
         context = UserContext(
             user_id,
-            "admin" if metadata.get("role") == "admin" else "user",
+            "admin" if profile["role"] == "admin" else "user",
             expires,
             await resources.user_client(token),
         )
@@ -102,6 +103,7 @@ async def get_user_context(
     ) as exc:
         raise HTTPException(401, "로그인 응답을 확인할 수 없습니다.") from exc
     request.state.supabase_user_context = context
+    request.state.profile = {**profile, "email": user.get("email")}
     request.state.supabase_user_token = token
     return context
 

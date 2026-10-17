@@ -7,7 +7,7 @@ export function createApi(baseUrl, getToken) {
       headers: { Authorization: `Bearer ${token}`, ...options.headers },
     });
     if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
-    return response.json();
+    return response.status === 204 ? null : response.json();
   };
 }
 

@@ -1,48 +1,120 @@
-# 웹 백엔드 API 계약
+# 웹 API 계약
 
-카메라/OpenCV/Gemini 기능, 영상 중계, 분석 접수·조회·통계 API는 다른 담당자의 구현 범위로 분리했습니다.
-현재 API 명세는 `docs/openapi.json`과 실행 서버의 `/docs`에서 확인합니다.
+현재 백엔드는 Supabase Auth와 Supabase PostgreSQL을 사용합니다. SQLite 연결이나 폴백은 없습니다.
+카메라·Gemini·비전 구현 파일은 이번 변경 범위에서 제외했습니다.
 
-## 인증
+## 적용 순서
 
-- `POST /api/auth/register`: username(영문·숫자·밑줄, 3~40자), password(10~128자). 일반 사용자만 생성합니다.
-- `POST /api/auth/login`: username, password를 보내면 access_token, token_type, expires_in을 반환합니다.
-- `GET /api/auth/me`: 사용자 id와 role을 반환합니다.
-- 보호 API에는 `Authorization: Bearer <access_token>`을 사용합니다.
-- Supabase Auth 환경에서 회원가입·로그인은 React Supabase SDK에서 진행합니다.
+1. 기존 profiles, feedback, admin_audit_logs 테이블이 있는 Supabase 프로젝트에서 [web_supabase.sql](web_supabase.sql)을 검토하고 SQL Editor로 적용합니다.
+2. SQL은 false_negative 분류, 프로필 생성 트리거·기존 계정 프로필 보충, 이 세 테이블의 접근 권한, 관리자 전용 RPC 2개를 준비합니다. 카메라·motion 테이블과 Storage는 변경하지 않습니다.
+3. .env의 Supabase URL, Publishable 키, Secret 키와 CORS_ORIGINS를 확인하고 서버를 재시작합니다.
+4. Supabase에서 최초 관리자 계정의 profiles.role을 admin으로 설정합니다. app_metadata.role은 이제 권한 기준이 아닙니다.
+5. /docs에서 테스트합니다. 원격 DB에는 이 파일을 자동 적용하지 않습니다.
 
-## 움직임 알림
+SQL의 feedback_kind_check는 공유받은 스키마에서 자동 생성되는 제약 이름을 사용합니다. 실제 DB에서 이름을 바꿨다면 기존 kind CHECK 이름도 확인하세요.
+기존 SQLite 데이터의 자동 이관·삭제는 수행하지 않습니다.
 
-- `GET /api/notifications?limit=20&offset=0`
-- `PATCH /api/notifications/{notification_id}/read`
-- `GET /api/notifications/stream?after=0`
+## 인증과 프로필
 
-알림은 소유자에게만 반환합니다. kind가 motion인 알림만 조회·전송·읽음 처리합니다.
-분석 완료·실패 알림과 alert_eligible 필드는 제공하지 않습니다.
-SSE 재접속에서는 after 또는 Last-Event-ID를 마지막으로 받은 알림 ID로 설정합니다.
-SSE는 Bearer 인증이 필요하므로 React 예제에서는 fetch 스트림을 사용합니다.
+| 메서드 | 경로 | 요청 / 응답 |
+| --- | --- | --- |
+| POST | /api/auth/register | email, password(10~128자) → user_id, email_confirmation_required |
+| POST | /api/auth/login | email, password → access_token, refresh_token, expires_in, token_type |
+| GET | /api/auth/me | 기존 호환 응답 id, role |
+| GET | /api/users/me | id, display_name, email, role, status, created_at, updated_at |
+| PATCH | /api/users/me | display_name(공백 제외 1~40자) → 변경된 프로필 |
 
-## 피드백
+보호 API에는 Authorization: Bearer <access_token>을 보냅니다.
+Supabase Auth로 토큰을 검증한 다음 profiles.role과 profiles.status를 서버에서 조회합니다.
+inactive 계정은 기존 토큰이 남아 있어도 새로운 보호 API 요청에서 403입니다.
+로그인 API 자체의 Supabase 토큰 발급과 계정 비활성화는 별개이며, 위 검사는 보호 API에서 적용됩니다.
+프로필이 없는 기존 계정은 첫 보호 API 요청에서 기본 user/active 프로필을 생성합니다. 기존 행은 덮어쓰지 않습니다.
+회원가입 시 프로필 생성은 SQL 트리거가 담당합니다.
 
-`POST /api/events/{event_id}/feedback`
+이메일 인증 여부는 Supabase Confirm email 설정을 따릅니다.
+토큰 갱신·로그아웃·비밀번호 변경 전용 백엔드 API는 이번 범위에 추가하지 않았습니다.
+API가 아닌 Supabase Data API에 직접 연결하는 프런트 코드는 아래 접근 정책을 확인해야 합니다.
 
-```json
-{"rating":"good","comment":"확인했습니다."}
-```
+## 사용자 피드백
 
-rating은 good 또는 bad, comment는 최대 1000자입니다.
-기존 이벤트 소유자만 작성할 수 있고, 같은 사용자의 같은 이벤트 피드백을 다시 보내면 수정합니다.
-다른 사용자의 이벤트와 없는 이벤트는 404입니다.
+| 메서드 | 경로 | 처리 |
+| --- | --- | --- |
+| POST | /api/feedback | title, kind, content로 작성, 201 |
+| GET | /api/feedback | 본인 목록 |
+| GET | /api/feedback/{id} | 본인 상세 |
+| PATCH | /api/feedback/{id} | title, kind, content 중 변경할 필드 |
+| DELETE | /api/feedback/{id} | deleted_at을 설정하는 논리 삭제, 204 |
+
+title은 1~100자, content는 1~1000자이며 공백만 입력할 수 없습니다.
+id는 DB의 bigint에 맞춘 정수입니다. 프런트에서 임의 UUID를 생성하지 않습니다.
+user_id는 서버가 결정합니다. 요청에 user_id, status, admin_note 등을 보내면 422입니다.
+PATCH는 빈 객체와 null을 거부합니다.
+삭제됐거나 다른 사용자의 피드백은 404입니다. 사용자는 처리 완료된 피드백도 수정할 수 있으며 처리 상태는 자동 초기화하지 않습니다.
+
+| 프런트 표시 | DB/API kind |
+| --- | --- |
+| 오탐지 신고 | false_positive |
+| 미탐 신고 | false_negative |
+| 개선 의견 | suggestion |
+| 정확한 감지 평가(기존 값 유지) | accurate |
+
+| 프런트 표시 | DB/API status |
+| --- | --- |
+| 처리 대기 | pending |
+| 확인 중 | in_progress |
+| 처리 완료 | resolved |
+
+목록 공통 응답은 {items, total, limit, offset}입니다. limit 기본 20(1~100), offset 기본 0입니다.
+피드백 목록에는 status, kind 필터를 사용할 수 있습니다.
+날짜는 created_at ISO 문자열을 프런트에서 한국어로 표시합니다.
+기존 /api/events/{event_id}/feedback은 제거했습니다. 새 DB에는 피드백과 사건 사이의 FK가 없습니다.
+admin_note는 작성자에게도 표시되는 처리 답변으로 취급합니다. 내부 비공개 메모가 필요하면 별도 필드를 설계해야 합니다.
 
 ## 관리자
 
-`GET /api/admin/feedback?limit=20&offset=0`
+| 메서드 | 경로 | 처리 |
+| --- | --- | --- |
+| GET | /api/admin/users | 사용자 프로필과 auth.users의 email, last_sign_in_at |
+| PATCH | /api/admin/users/{uuid} | display_name, role(user/admin), status(active/inactive) |
+| GET | /api/admin/feedback | 삭제되지 않은 전체 피드백, status/kind 필터 |
+| PATCH | /api/admin/feedback/{id} | status, admin_note 변경 |
+| DELETE | /api/admin/feedback/{id} | 논리 삭제, 204 |
+| GET | /api/admin/audit-logs | 관리자 변경 이력 |
 
-관리자에게만 전체 피드백 목록을 반환합니다. 일반 사용자는 403입니다.
-목록의 limit는 1~100, offset는 0 이상입니다.
+세 목록 API는 limit, offset과 공통 페이지 응답을 사용합니다.
+profiles.role=admin AND status=active인 사용자만 접근합니다.
+admin_note: null은 기존 메모 삭제를 뜻합니다.
+관리자의 사용자 수정·피드백 처리·피드백 삭제는 web_admin_change RPC에서 감사 로그와 같은 트랜잭션으로 저장합니다.
+RPC는 서버 전용 키로만 실행할 수 있고 내부에서도 관리자의 현재 역할과 상태를 확인합니다.
+관리자 동시 변경은 직렬화하며 본인 강등·비활성화와 마지막 활성 관리자 제거는 409로 거절합니다.
 
-## 데이터 연결
+프런트 계정 추가 폼에는 비밀번호 입력이 없습니다. 관리자 초대 이메일/초기 비밀번호 정책이 정해지지 않아 계정 생성 API는 추가하지 않았습니다.
+계정의 물리 삭제와 이메일 변경도 미구현입니다. 일반 사용자의 이용 차단에는 PATCH의 status=inactive를 사용합니다.
+auth.users 삭제는 카메라·비전 기록 등 FK와 보존 정책을 먼저 합의해야 합니다.
+last_sign_in_at은 마지막 로그인 시각이며 실시간 온라인 여부가 아닙니다.
 
-현재 저장소는 임시 SQLite입니다. 이벤트·알림 생성, 카메라 키 인증 및 이미지 업로드 API는 없습니다.
-다른 담당자가 저장한 이벤트·알림을 이용하려면 공통 데이터 저장소와 저장 계약을 먼저 연결해야 합니다.
-기존 데이터는 삭제하지 않습니다. 기존 카메라·분석 테이블 정의는 데이터 호환을 위해 보존합니다.
+## 알림 유지
+
+GET /api/notifications, PATCH /api/notifications/{id}/read, GET /api/notifications/stream은 유지했습니다.
+SQLite 대신 Supabase notifications 테이블을 조회합니다. 현재 제공받은 스키마에는 이 테이블이 없어 503을 반환합니다.
+빈 목록으로 성공 처리하지 않으며, SSE도 테이블 확인 실패 시 스트림 시작 전에 503을 반환합니다.
+기대 컬럼은 id(증가 정수), owner_id(UUID), event_id, camera_id, kind(motion), message, created_at, read(boolean)입니다.
+알림 생성·RLS·실제 테이블 계약은 담당자와 합의 후 별도로 적용해야 합니다. 이번 SQL에는 알림 테이블을 추가하지 않았습니다.
+
+## 접근 권한과 프런트 연결 상태
+
+웹 프로필·피드백·관리자 API는 서버 Secret SDK를 사용하며 서버가 사용자 ID·권한·소유권을 검사합니다.
+제공 SQL은 이 세 테이블에 대해 브라우저 직접 변경 권한을 제거합니다. authenticated의 직접 읽기는 본인 프로필·삭제되지 않은 본인 피드백만 허용합니다.
+비전의 요청별 JWT 클라이언트와 접근 방식은 유지합니다.
+
+확인한 프런트: C:/Notecam_Project/aio-03-p1-team2-Front/frontend.
+현재 ProfilePage, FeedbackPage, AccountsPage는 localStorage 기반 미리보기이며 로그인 화면과 실제 API 호출이 연결돼 있지 않습니다.
+[frontend_api.js](frontend_api.js)는 기존 화면 필드(name, kind, status, date, user, lastSeen)와 API의 변환 예제입니다.
+프런트 원본은 이번 작업에서 수정하지 않았습니다. 역할 미리보기 버튼은 실제 관리자 권한으로 사용할 수 없으며, /api/auth/me 결과로 화면 권한을 결정해야 합니다.
+이메일 변경, 관리자 계정 추가·물리 삭제 버튼은 해당 정책/API가 준비되기 전에는 활성화하지 마세요.
+
+## 검증 범위
+
+HTTP MockTransport로 실제 Supabase SDK의 Auth/PostgREST 요청, 소유권 필터, 권한 거부, RPC 인자와 오류 처리, 실제 로컬 HTTP SSE를 검증합니다.
+테스트는 실제 Supabase 계정을 만들거나 원격 DB에 쓰지 않습니다.
+SQL 함수의 실제 PostgreSQL 실행과 실제 프런트 화면 연결은 별도 통합 검증이 필요합니다.

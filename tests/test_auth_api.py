@@ -140,6 +140,25 @@ def test_register_errors_are_safe(client, api_environment, status, code, expecte
     assert "private-upstream-secret" not in response.text and "password1234" not in response.text
 
 
+@pytest.mark.parametrize("code,detail", [
+    ("email_address_invalid", "Supabase에서 허용하지 않는 이메일 주소입니다. 실제 사용 가능한 이메일 주소를 입력하세요."),
+    ("email_address_not_authorized", "현재 Supabase 메일 설정에서는 이 주소로 인증 메일을 보낼 수 없습니다. 테스트 프로젝트의 Confirm Email 또는 SMTP 설정을 확인하세요."),
+    ("signup_disabled", "Supabase에서 신규 회원가입이 비활성화되어 있습니다."),
+    ("email_provider_disabled", "Supabase에서 이메일 회원가입이 비활성화되어 있습니다."),
+    ("validation_failed", "회원가입 정보를 확인하세요."),
+])
+def test_register_explains_rejections_without_leaking_details(client, api_environment, caplog, code, detail):
+    api_environment.auth_handler.append(lambda request: httpx.Response(400, json={
+        "error_code": code, "msg": "private-upstream-secret",
+    }))
+    response = client.post("/api/auth/register", json={"email": "new@example.com", "password": "password1234"})
+    assert response.status_code == 400
+    assert response.json() == {"detail": detail}
+    assert f"code={code}" in caplog.text
+    for secret in ("private-upstream-secret", "new@example.com", "password1234"):
+        assert secret not in response.text and secret not in caplog.text
+
+
 @pytest.mark.parametrize("payload", [
     {"email": "new@example.com", "password": "p$7"},
     {"email": "invalid", "password": "password1234"},

@@ -13,6 +13,8 @@ from backend.config import Settings
 from backend.feedback.router import router as feedback_router
 from backend.login.router import router as login_router
 from backend.notifications.router import router as notifications_router
+from backend.users.router import router as users_router
+from postgrest.exceptions import APIError
 from backend.vision.composition import build_motion_services
 from backend.vision.config import VisionSettings
 from backend.vision.errors import ApplicationError
@@ -56,7 +58,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=[x.strip() for x in settings.cors_origins],
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PUT", "PATCH"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=[
             "Authorization",
             "Content-Type",
@@ -72,8 +74,13 @@ def create_app(
             content={"error": {"code": exc.code, "message": exc.message}},
         )
 
+    @app.exception_handler(APIError)
+    async def database_error(request, exc):
+        return JSONResponse(status_code=503, content={"detail": "Supabase 데이터 처리에 실패했습니다. DB 설정을 확인하세요."})
+
     for router in (
         login_router,
+        users_router,
         notifications_router,
         feedback_router,
         admin_router,
