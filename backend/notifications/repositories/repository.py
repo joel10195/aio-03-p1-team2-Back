@@ -1,47 +1,29 @@
-"""notifications 기능의 SQL과 저장·조회 처리."""
-
+"""알림 API 호환용 Supabase 저장소. 테이블이 없으면 명시적으로 안내합니다."""
 from fastapi import HTTPException
-from backend.common.repository import BaseRepository, row
+from postgrest.exceptions import APIError
 
+class NotificationRepository:
+    def __init__(self, client):
+        self.client = client
 
-class NotificationRepository(BaseRepository):
-    def notifications(self, owner_id, limit=50, after=0, unread=False):
-        with self.db.connect() as c:
-            query = "SELECT * FROM notifications WHERE owner_id=? AND id>? AND kind='motion'"
-            if unread:
-                query += " AND read=0"
-            return [
-                dict(x)
-                for x in c.execute(
-                    query + " ORDER BY id LIMIT ?", (owner_id, after, limit)
-                )
-            ]
+    async def execute(self, query):
+        try:
+            return await query.execute()
+        except APIError as exc:
+            raise HTTPException(503, "알림 DB 연결이 준비되지 않았습니다. notifications 테이블 계약을 확인하세요.") from exc
 
+    async def notifications(self, owner_id, limit=50, after=0):
+        query = self.client.table("notifications").select("*").eq("owner_id", owner_id).eq("kind", "motion").gt("id", after).order("id").limit(limit)
+        return (await self.execute(query)).data
 
-    def notifications_latest(self, owner_id, limit, offset):
-        with self.db.connect() as c:
-            total = c.execute(
-                "SELECT count(*) FROM notifications WHERE owner_id=? AND kind='motion'", (owner_id,)
-            ).fetchone()[0]
-            items = [
-                dict(x)
-                for x in c.execute(
-                    "SELECT * FROM notifications WHERE owner_id=? AND kind='motion' ORDER BY id DESC LIMIT ? OFFSET ?",
-                    (owner_id, limit, offset),
-                )
-            ]
-        return {"items": items, "total": total, "limit": limit, "offset": offset}
+    async def notifications_latest(self, owner_id, limit, offset):
+        query = self.client.table("notifications").select("*", count="exact").eq("owner_id", owner_id).eq("kind", "motion").order("id", desc=True).range(offset, offset + limit - 1)
+        result = await self.execute(query)
+        return {"items": result.data, "total": result.count, "limit": limit, "offset": offset}
 
-
-    def mark_read(self, owner_id, identifier):
-        with self.db.connect() as c:
-            if not c.execute(
-                "UPDATE notifications SET read=1 WHERE owner_id=? AND id=? AND kind='motion'",
-                (owner_id, identifier),
-            ).rowcount:
-                raise HTTPException(404, "알림을 찾을 수 없습니다.")
-            return row(
-                c.execute(
-                    "SELECT * FROM notifications WHERE id=?", (identifier,)
-                ).fetchone()
-            )
+    async def mark_read(self, owner_id, identifier):
+        query = self.client.table("notifications").update({"read": True}).eq("owner_id", owner_id).eq("id", identifier).eq("kind", "motion")
+        result = await self.execute(query)
+        if not result.data:
+            raise HTTPException(404, "알림을 찾을 수 없습니다.")
+        return result.data[0]
