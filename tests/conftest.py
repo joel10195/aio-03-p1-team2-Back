@@ -1,9 +1,9 @@
 """DB 없이 실제 공용 SDK·Auth 경계를 통과하는 웹 테스트 자원."""
 
+import json
 import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
@@ -22,6 +22,8 @@ def api_environment(monkeypatch):
     users = {}
     seen = []
     auth_handler = []
+    rest_handler = []
+    profiles = {}
     settings = Settings(
         app_env="test", auth_provider="supabase",
         supabase_url="https://project.example.com",
@@ -32,6 +34,23 @@ def api_environment(monkeypatch):
 
     def handler(request):
         seen.append(request)
+        if request.url.path.startswith("/rest/v1/"):
+            assert request.headers["apikey"] == settings.supabase_secret_key
+            if request.url.path == "/rest/v1/profiles":
+                if request.method == "GET":
+                    identifier = request.url.params["id"].removeprefix("eq.")
+                    return httpx.Response(200, json=[profiles[identifier]] if identifier in profiles else [])
+                if request.method == "POST":
+                    identifier = json.loads(request.content)["id"]
+                    profiles.setdefault(identifier, {"id": identifier, "display_name": None,
+                        "role": "user", "status": "active", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"})
+                    return httpx.Response(201, json=[])
+                if request.method == "PATCH":
+                    identifier = request.url.params["id"].removeprefix("eq.")
+                    profiles[identifier].update(json.loads(request.content))
+                    return httpx.Response(200, json=[profiles[identifier]])
+            assert rest_handler, "unexpected database request"
+            return rest_handler[0](request)
         assert request.headers["apikey"] == settings.supabase_publishable_key
         if request.url.path != "/auth/v1/user":
             assert auth_handler, "unexpected Auth request"
@@ -49,15 +68,14 @@ def api_environment(monkeypatch):
         access = jwt.encode({"sub": owner, "exp": time.time() + seconds}, "test-" + "x" * 40)
         authorization = "Bearer " + access
         users[authorization] = {"id": owner, "app_metadata": {"role": role}}
+        profiles[owner] = {"id": owner, "display_name": "테스트", "role": role, "status": "active",
+                           "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"}
         return {"Authorization": authorization}, owner
 
     monkeypatch.setattr(main, "build_supabase", resources)
     app = main.create_app(settings, VisionSettings(enabled=False))
-    # 미전환 기능은 라우터 계약만 검사합니다. 이 대역은 운영 코드에 주입하지 않습니다.
-    app.state.repo = SimpleNamespace(
-        events_repo=Mock(), notifications_repo=Mock(), feedback_repo=Mock(), admin_repo=Mock(),
-    )
-    return SimpleNamespace(app=app, headers=headers, users=users, seen=seen, auth_handler=auth_handler)
+    return SimpleNamespace(app=app, headers=headers, users=users, seen=seen, auth_handler=auth_handler,
+                           profiles=profiles, rest_handler=rest_handler)
 
 
 @pytest.fixture

@@ -18,12 +18,16 @@ def test_real_http_sse_reconnect(api_environment):
         for i in (1, 2)
     ]
 
-    def notifications(user_id, limit, after):
+    def notifications(request):
+        assert request.url.path == "/rest/v1/notifications"
+        user_id = request.url.params["owner_id"].removeprefix("eq.")
+        after = int(request.url.params["id"].removeprefix("gt."))
+        limit = int(request.url.params["limit"])
         assert user_id in {owner, other}
-        return [item for item in notices if item["id"] > after][:limit] if user_id == owner else []
+        items = [item for item in notices if item["id"] > after][:limit] if user_id == owner else []
+        return httpx.Response(200, json=items)
 
-    repo = env.app.state.repo.notifications_repo
-    repo.notifications.side_effect = notifications
+    env.rest_handler.append(notifications)
     # 미리 바인딩한 소켓을 전달해 포트 확보와 서버 시작 사이의 경쟁을 피합니다.
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -56,8 +60,9 @@ def test_real_http_sse_reconnect(api_environment):
                     assert lines[0] == ": connected"
                     assert not any(line.startswith("id:") for line in lines)
                 assert client.get("/api/notifications/stream", headers={"Authorization": "Bearer invalid"}).status_code == 401
-                assert any(call.args[0] == other for call in repo.notifications.call_args_list)
-                assert all(call.args[0] == owner for call in repo.notifications.call_args_list if call.args[2] == 1)
+                calls = [r for r in env.seen if r.url.path == "/rest/v1/notifications"]
+                assert any(r.url.params["owner_id"] == "eq." + other for r in calls)
+                assert all(r.url.params["owner_id"] == "eq." + owner for r in calls if r.url.params["id"] == "gt.1")
         finally:
             server.should_exit = True
             thread.join(timeout=5)

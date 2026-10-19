@@ -8,8 +8,11 @@ __pycache__/
 data/
 *.pyc
 *.sql
+!docs/web_supabase.sql
 backend/vision/repositories/schema.sql
 tests/*
 # 웹 테스트가 공유하는 Supabase Auth fixture
 !tests/conftest.py
 !tests/test_auth_api.py
+!tests/test_api.py
+!tests/test_live_streams.py
