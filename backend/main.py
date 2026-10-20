@@ -11,6 +11,7 @@ from backend.admin.router import router as admin_router
 from backend.admin.vision_router import router as admin_vision_router
 from backend.common.supabase import build_supabase
 from backend.config import Settings
+from backend.discord.router import lifespan as discord_lifespan, router as discord_router
 from backend.feedback.router import router as feedback_router
 from backend.login.router import router as login_router
 from backend.notifications.router import router as notifications_router
@@ -47,7 +48,8 @@ def create_app(
             )
             app.state.motion = await asyncio.to_thread(context.__enter__)
             try:
-                yield
+                async with discord_lifespan(app):
+                    yield
             finally:
                 try:
                     await asyncio.to_thread(context.__exit__, None, None, None)
@@ -87,6 +89,7 @@ def create_app(
 
     for router in (
         login_router,
+        discord_router,
         users_router,
         notifications_router,
         feedback_router,
