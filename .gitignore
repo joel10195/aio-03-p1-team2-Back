@@ -9,6 +9,7 @@ data/
 *.pyc
 *.sql
 !docs/web_supabase.sql
+!docs/migrate_motion_questions.sql
 backend/vision/repositories/schema.sql
 tests/*
 # 웹 테스트가 공유하는 Supabase Auth fixture
@@ -24,3 +25,6 @@ tests/*
 !tests/test_gemini_service.py
 !tests/test_event_analysis.py
 !tests/test_motion_api.py
+# 원격 연결 전용 설정 및 시작 검증
+!tests/test_config_environment.py
+!tests/test_vision_startup.py

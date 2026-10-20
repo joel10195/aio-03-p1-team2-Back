@@ -32,8 +32,8 @@ from backend.main import create_app
 from backend.config import Settings
 from backend.vision.config import VisionSettings
 settings = Settings(
-    app_env='local', auth_provider='supabase',
-    supabase_url='http://localhost:54321',
+    app_env='test', auth_provider='supabase',
+    supabase_url='https://project.example.com',
     supabase_publishable_key='test-public', supabase_secret_key='test-service',
 )
 with TestClient(create_app(settings, VisionSettings(enabled=False))) as client:
@@ -64,7 +64,7 @@ from pathlib import Path
 from backend.config import Settings
 from backend.vision.config import VisionSettings
 from backend.vision.composition import build_motion_services
-settings = Settings(auth_provider='supabase', supabase_url='http://localhost:54321', supabase_secret_key='test-service')
+settings = Settings(auth_provider='supabase', supabase_url='https://project.example.com', supabase_secret_key='test-service')
 vision = VisionSettings(data_dir=Path(sys.argv[1]), jwt_secret='x' * 40, gemini_api_key='')
 try:
     with build_motion_services(settings, vision):
@@ -89,7 +89,7 @@ def test_failed_startup_releases_file_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(composition, "build_worker_supabase", unavailable_database)
     settings = Settings(
         auth_provider="supabase",
-        supabase_url="http://localhost:54321",
+        supabase_url="https://project.example.com",
         supabase_secret_key="test-service",
     )
     vision = VisionSettings(data_dir=tmp_path, jwt_secret="x" * 40, gemini_api_key="")
@@ -127,7 +127,7 @@ def test_shutdown_on_another_thread_releases_file_lock(tmp_path, monkeypatch):
     )
     settings = Settings(
         auth_provider="supabase",
-        supabase_url="http://localhost:54321",
+        supabase_url="https://project.example.com",
         supabase_secret_key="test-service",
     )
     vision = VisionSettings(data_dir=tmp_path, jwt_secret="x" * 40, gemini_api_key="")
