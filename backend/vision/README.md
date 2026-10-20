@@ -6,7 +6,7 @@
 ## 팀 서버에 연결
 
 1. `uv sync`로 의존성을 설치합니다. DB 접근에는 Supabase Python SDK를 사용합니다.
-2. 팀 공용 `public.cameras(id UUID, owner_id UUID)`와 본인 카메라 조회 RLS를 먼저 준비합니다.
+2. 팀 공용 `public.cameras(id UUID, owner_id UUID, name TEXT)`와 본인 카메라 조회 RLS를 먼저 준비합니다.
 3. `repositories/schema.sql`을 해당 Supabase DB에 한 번 적용합니다.
    테이블·컬럼별 설명, 비전 RLS, private bucket 설정이 들어 있습니다.
    설치 후 `repositories/verify.sql`을 실행해 테이블 7개·RLS·읽기/쓰기 권한·버킷·서버 전용 RPC 8개를 확인합니다.
@@ -36,7 +36,7 @@ secret 키는 브라우저에 전달하지 않습니다. API 키는 `apikey` 헤
 `MOTION_MODEL_PATH`에 지정합니다. 가중치 파일은 저장소에 포함하지 않습니다.
 
 비전은 **같은 Supabase DB의 `public.cameras`**에 등록된 카메라를 참조합니다.
-팀 공용 카메라 API도 해당 테이블을 사용하도록 연결해야 합니다.
+비전 API의 `GET/POST /api/motion/cameras`로 본인 카메라를 조회·등록합니다.
 인증은 `backend.common.dependencies.get_user`의 Supabase 검증을 사용합니다.
 백엔드 `/api/auth/login`에 기존 Supabase 사용자의 이메일·비밀번호를 보내 로그인합니다. 반환된 access token을 비전 API에도 사용합니다.
 
@@ -117,6 +117,19 @@ APP_ENV=dev-local uv run uvicorn backend.vision.local_main:app --host 127.0.0.1 
 `local_main.py`와 `.local/`은 개인 테스트용이며 팀 저장소에서 제외됩니다.
 DB 스키마 변경은 자동 실행하지 않습니다. 로컬 DB에 `repositories/schema.sql`을 적용한 뒤 서버를 재시작합니다.
 
+## 카메라 등록·선택
+
+`GET /api/motion/cameras`는 로그인한 사용자의 카메라를 이름순으로 최대 100개 반환합니다.
+`POST /api/motion/cameras`에 `{"name": "거실"}`을 보내면 HTTP 201과
+`{"id": "서버에서 생성한 UUID", "name": "거실"}`을 반환합니다.
+이름은 공백을 제거한 뒤 1~80자여야 합니다. UUID와 소유자는 서버가 정하므로
+요청에 `id`나 `owner_id`를 넣을 수 없습니다. 조회는 사용자 JWT·RLS와 소유자 조건을,
+등록은 인증한 사용자 ID와 서버 전용 클라이언트를 사용합니다.
+
+프런트에서는 사용자 토큰 입력 → 내 카메라 선택 또는 이름으로 새 카메라 등록 → 감지 시작 순서로 사용합니다.
+등록 UUID는 DB의 카메라 정보를 구분하는 값이며, 실제 카메라 입력은 브라우저 권한으로 연결합니다.
+기존 `cameras` 테이블을 사용하며 이 API가 테이블이나 스키마를 생성하지는 않습니다.
+
 ## 브라우저 카메라 입력(React·휴대폰)
 
 서버가 웹캠을 여는 방식 대신 브라우저에서 JPEG를 보냅니다. 기존 모션 패키지는 수정하지 않았습니다.
@@ -124,7 +137,7 @@ DB 스키마 변경은 자동 실행하지 않습니다. 로컬 DB에 `repositor
 ```text
 getUserMedia → 원본 해상도 JPEG, 10fps 목표 → 실행별 최신 1장 대기
 → FrameProcessor → 감지 전 3초 / 마지막 움직임 후 3초 사진 묶음
-→ 기존 Supabase 저장 → 분석 대기열 → Gemini의 matched·analysis
+→ 기존 Supabase 저장 → 분석 대기열 → Gemini의 질문별 verdict·summary
 ```
 
 - `POST /api/motion/runs`에 `camera_id`와 감지 설정을 보냅니다. 서버 웹캠 번호인 `camera`는 제거했습니다.
@@ -148,21 +161,43 @@ getUserMedia → 원본 해상도 JPEG, 10fps 목표 → 실행별 최신 1장 �
 카메라 권한을 허용해야 하며 탭 종료·새로고침·화면 잠금·절전·백그라운드 제한으로 입력이 끊길 수 있습니다.
 브라우저 입력은 창을 닫아도 유지되는 24시간 촬영을 보장하지 않습니다.
 
+## 사건 목록
+
+`GET /api/motion/events?limit=20&finished_only=true`는 촬영이 종료(`closed`)되거나
+중단(`interrupted`)된 본인 사건만 조회합니다. 종료 필터를 적용한 뒤 최신순으로
+`limit`건을 반환하며, 생략 시에는 촬영 중인 사건도 포함합니다.
+
+목록은 `questions`(사건에 고정한 질문 목록), `analysis_status`, `result`를 함께 반환합니다.
+`result.items`의 `question_id`를 `questions[].id`와 연결해 항목별 설명을 표시합니다.
+묶음 1개는 자동 분석을 재사용하고 여러 묶음은 사건 종합 결과를 사용합니다.
+완료 결과가 없으면 `result: null`이며 상태는 `analysis_status`로 구분합니다.
+목록 조회는 한 번의 DB 조회로 기존 결과를 읽으며 Gemini를 추가 호출하지 않습니다.
+
 ## 사용자별 자동 분석 질문
 
-`motion_analysis_questions`는 `user_id`(사용자 PK를 참조하는 PK·FK), `question`,
-`updated_at` 세 컬럼으로 사용자마다 질문 하나를 저장합니다.
+`motion_analysis_questions(user_id, questions JSONB, updated_at)`에 사용자별 선택 질문을 저장합니다.
+`GET /api/motion/questions`는 저장된 목록을 반환합니다. 첫 조회 또는 첫 사건 등록 때
+서버 기본 질문과 UUID를 한 번 생성해 저장합니다.
 
-`GET /api/motion/question`으로 내 질문을 읽고, `PUT /api/motion/question`에
-`{"question": "사람이 들어왔나요?"}`를 보내 저장합니다. 사용자 ID는 로그인 정보에서 정합니다.
-아직 저장하지 않은 사용자는 서버 기본 질문과 `updated_at: null`을 받습니다.
+`PUT /api/motion/questions`의 입력 예시는 다음과 같습니다.
 
-질문 저장 API는 감지 중에도 사용할 수 있습니다.
-사건의 첫 자동 분석을 등록하는 시점에 현재 질문과 모델을 고정하고
-해당 사건의 모든 묶음에 같은 질문·모델을 사용합니다. 질문 수정은 이후 새 사건부터 적용합니다.
-`motion_analyses.question`에 복사한 기존 대기·완료 이력은 질문 수정의 영향을 받지 않습니다.
-현재 질문이 없다면 비전 기본 질문을 사용하며, 수동 재분석은 요청 본문의 질문을 사용합니다.
-감지 시작과 질문 저장은 별도 API로 처리합니다.
+```json
+{"questions": [{"question": "물건 누가 가져갔는지 확인해줘"}]}
+```
+
+새 질문은 `id`를 생략하면 서버가 UUID를 발급합니다. 수정할 때는 기존 본인 질문의 `id`를 보냅니다.
+요청 목록에서 빠진 질문은 현재 설정에서 제거됩니다. 질문은 1~5개, 전체 4,000자 이내이며
+공백·중복 문장·중복 ID·다른 사용자의 ID는 거부합니다. 사용자 ID는 인증 정보에서 정합니다.
+
+사건을 DB에 처음 등록하는 시점(첫 사진 묶음 등록)에 질문 ID와 실제 문장을 고정합니다.
+사진 업로드 중 설정을 수정해도 같은 사건의 모든 자동 분석은 고정된 목록을 사용합니다.
+분석 요청과 사건 종합에도 사용한 목록을 보관하므로 질문을 수정·삭제해도 과거 기록은 바뀌지 않습니다.
+수동 분석 `POST /api/motion/parts/{part_id}/analyses`도 동일한 `questions` 형식이며 현재 설정을 변경하지 않습니다.
+
+단일 질문 API와 이전 결과 형식은 지원하지 않습니다. 개발 DB 전환 시 서버를 중지하고
+비전 Storage 원본 및 로컬 `motion/captures`를 비운 뒤 `repositories/reset_questions_dev.sql`,
+`repositories/schema.sql` 순으로 적용합니다. 초기화는 비전 기록만 지우며 사용자·카메라는 보존합니다.
+새 DB에는 `schema.sql`만 적용합니다. 서버 기동은 검사만 하며 데이터 초기화를 실행하지 않습니다.
 
 ## Gemini SDK 분석 설정
 
@@ -179,17 +214,18 @@ GEMINI_MODEL=gemini-3.8-flash
 질문, 검증한 JPEG를 `generate_content`에 전달하고 JSON 결과를 검증한 뒤 DB에 저장합니다.
 SDK의 유료 요청 자동 재시도는 끄며 실패는 기존 분석 이력에 남깁니다.
 
-Gemini 결과는 다음 두 필드만 받습니다. 이전 결과 형식의 변환·조회 호환 처리는 제공하지 않습니다.
+Gemini는 질문 목록과 실제 문장을 함께 받고 다음 JSON 구조로 답합니다.
 
 ```json
-{"matched": true, "analysis": "사람이 진열대의 물건을 가방에 넣는 행동이 확인됩니다."}
+{"items": [{"question_id": "41bb91ec-74c6-4871-81c5-7df1b0541bfd", "verdict": "confirmed", "summary": "검은 상의를 입은 사람이 물건을 들고 나갔습니다."}]}
 ```
 
-- `matched`: 이번 사진 묶음에서 저장된 질문의 조건을 확인했으면 true입니다.
-  조건 미충족 또는 근거 부족은 false이며, `analysis`에 관찰 내용과 이유를 적습니다.
-- `analysis`: 한국어 분석 설명(1~2,000자)입니다.
-- false 판정도 분석 작업은 `succeeded`입니다. 통신·모델 오류는 `failed`와 `result: null`로 기록합니다.
-- 카메라 감지와 분석은 별도 스레드로 실행합니다. 분석은 한 묶음씩 처리합니다.
+- `verdict`: `confirmed`(확인됨), `not_confirmed`(미확인), `uncertain`(판단 어려움).
+- `summary`: 질문별 관찰과 판단 이유, 한국어 1~2문장·최대 500자.
+- 서버가 JSON Schema·문자열 길이·판단 값을 검증하고 요청한 ID의 누락·중복·추가를 거부합니다.
+  응답 순서는 ID로 정렬합니다. JSON 형식 준수가 시각적 판단의 정확성을 보장하지는 않습니다.
+- 판단 어려움도 완료된 분석(`succeeded`)입니다. 통신·형식 오류는 `failed`, `result: null`입니다.
+- 질문마다 따로 호출하지 않고 사진 묶음별 한 요청에 모두 넣습니다. 자동 재시도하지 않습니다.
 
 ## 사건 전체 분석
 
@@ -204,7 +240,7 @@ Gemini 결과는 다음 두 필드만 받습니다. 이전 결과 형식의 변�
   종합 입력은 UTF-8 기준 512 KiB까지 허용하며 초과하면 일부 구간을 버리지 않고 실패로 기록합니다.
 - 묶음 하나라도 실패하면 전체 결과도 실패로 기록하고 종합 Gemini 요청은 보내지 않습니다.
   수동 재분석 결과는 자동 종합의 입력을 대체하지 않습니다.
-- 질문·모델이 다른 과거 묶음은 섞어 종합하지 않습니다. 실패 사유를 남깁니다.
+- 질문 ID·문장·모델이 다른 묶음은 섞어 종합하지 않습니다. 실패 사유를 남깁니다.
 - 사건 종료 순번 `motion_events.final_part_index`를 저장해 마지막 묶음이 먼저 등록되어도
   누락된 앞 묶음과 분석 완료를 기다립니다. 사건당 종합 분석은 한 번만 접수하며 자동 재시도하지 않습니다.
 - 종료 표시가 없는 중단 사건은 `interrupted`로 반환합니다. 확보한 묶음의 개별 결과는 계속 조회할 수 있습니다.
@@ -217,20 +253,16 @@ Gemini 결과는 다음 두 필드만 받습니다. 이전 결과 형식의 변�
   "status": "succeeded",
   "basis": "synthesis",
   "analysis_id": "종합분석UUID",
-  "question": "물건을 들고 나갔나요?",
+  "questions": [{"id": "41bb91ec-74c6-4871-81c5-7df1b0541bfd", "question": "물건 누가 가져갔는지 확인해줘"}],
   "model_name": "사건에 고정된 모델",
-  "result": {"matched": true, "analysis": "개별 기록을 종합한 사건 흐름과 판단 이유"}
+  "result": {"items": [{"question_id": "41bb91ec-74c6-4871-81c5-7df1b0541bfd", "verdict": "confirmed", "summary": "개별 기록을 종합한 사건 흐름과 판단 이유"}]}
 }
 ```
 
 `basis`는 단일 묶음 재사용이면 `part`, 여러 묶음의 종합이면 `synthesis`입니다.
 `status`는 `collecting`(촬영 중), `waiting`(업로드·묶음 분석·종합 접수 대기),
 `running`, `succeeded`, `failed`, `interrupted` 중 하나입니다.
-`matched: false`인 성공과 `result: null`인 실패를 구분해야 합니다.
-
-기존 DB에는 수정된 `repositories/schema.sql`을 다시 적용한 뒤 서버를 시작합니다.
-새 컬럼·테이블은 데이터 삭제 없이 추가됩니다. 기존 사건의 마지막 순번은 서버의
-로컬 `event.json` 재접수로 복구하며, 종료 manifest가 없는 과거 사건은 임의로 완료 처리하지 않습니다.
+`not_confirmed`·`uncertain`인 성공과 `result: null`인 실패를 구분해야 합니다.
 
 ## 사진 저장과 복구
 

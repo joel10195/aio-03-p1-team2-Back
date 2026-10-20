@@ -23,13 +23,11 @@ class IngestionWorker:
         files: LocalFileStore,
         storage: SupabasePhotoStore,
         model_name: str,
-        default_question: str,
     ):
         self.repository = repository
         self.files = files
         self.storage = storage
         self.model_name = model_name
-        self.default_question = default_question
         self._queue: queue.Queue[tuple[str, Path]] = queue.Queue(maxsize=16)
         self._stop = threading.Event()
         self._rescan = threading.Event()
@@ -70,7 +68,7 @@ class IngestionWorker:
             self.storage.upload(photo, data)
             self.repository.ready_photo(photo["id"])
         self.repository.queue_auto_analysis(
-            part_id, self.model_name, self.default_question
+            part_id, self.model_name
         )
 
     def _process(self, run_id: str, manifest: Path) -> None:

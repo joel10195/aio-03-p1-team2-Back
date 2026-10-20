@@ -16,3 +16,11 @@ tests/*
 !tests/test_auth_api.py
 !tests/test_api.py
 !tests/test_live_streams.py
+!tests/test_motion_cameras.py
+!tests/test_motion_events.py
+
+# 질문 목록 계약 검증
+!tests/test_motion_questions.py
+!tests/test_gemini_service.py
+!tests/test_event_analysis.py
+!tests/test_motion_api.py

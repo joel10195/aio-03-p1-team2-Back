@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 
 from backend.config import Settings
 from backend.vision.errors import Conflict
-from backend.vision.models.analyses import AnalysisResult
+from backend.vision.models.analyses import AnalysisResult, DEFAULT_QUESTION_TEXT
 from backend.vision.models.manifests import BundleManifest
 from backend.vision.repositories.motion_repository import MotionRepository
 from backend.common.supabase import create_supabase_client, create_sync_supabase_client
@@ -35,6 +35,13 @@ from backend.vision.config import VisionSettings
 from backend.vision.repositories.async_motion_repository import AsyncMotionRepository
 from backend.vision.services.motion_analysis_service import MotionAnalysisService
 from backend.vision.services.motion_workers import AnalysisWorker
+
+
+def questions(text):
+    return [{"id": str(uuid4()), "question": text}]
+
+def result_for(questions, text, verdict="confirmed"):
+    return {"items": [{"question_id": q["id"], "verdict": verdict, "summary": text} for q in questions]}
 
 
 class TestDatabase:
@@ -157,10 +164,10 @@ def test_ready_part_can_be_analyzed_while_event_is_collecting(capture):
     repository = capture.repository
     part_id = repository.register_bundle(capture.bundle, capture.photos)
     with pytest.raises(Conflict):
-        repository.queue_auto_analysis(part_id, "test-model", "test question")
+        repository.queue_auto_analysis(part_id, "test-model")
     for photo in repository.list_photos(part_id):
         repository.ready_photo(photo["id"])
-    repository.queue_auto_analysis(part_id, "test-model", "test question")
+    repository.queue_auto_analysis(part_id, "test-model")
     job = repository.claim_analysis()
     assert job["part_id"] == part_id
     assert job["status"] == "running"
@@ -174,7 +181,7 @@ def ready_part(capture, index, *, final=False, queue=True):
     for photo in capture.repository.list_photos(part_id):
         capture.repository.ready_photo(photo["id"])
     if queue:
-        capture.repository.queue_auto_analysis(part_id, "test-model", "test question")
+        capture.repository.queue_auto_analysis(part_id, "test-model")
     return part_id
 
 
@@ -182,7 +189,7 @@ def finish_part(repository, *, success=True):
     job = repository.claim_analysis()
     assert job is not None
     repository.finish_analysis(
-        job["id"], {"matched": False, "analysis": "관찰된 행동"} if success else None,
+        job["id"], result_for(job["questions"], "관찰된 행동", "not_confirmed") if success else None,
         None if success else "묶음 분석 실패", 10,
     )
     return job
@@ -191,7 +198,7 @@ def finish_part(repository, *, success=True):
 def test_single_part_reuses_result_without_event_model_call(capture):
     ready_part(capture, 1, final=True)
     analyzer = Mock()
-    analyzer.analyze.return_value = AnalysisResult(matched=False, analysis="사람이 들어옴")
+    analyzer.analyze.return_value = AnalysisResult.model_validate(result_for(capture.repository.get_event(capture.bundle.event_id)["questions"], "사람이 들어옴", "not_confirmed"))
     worker = AnalysisWorker(capture.repository, analyzer, 5)
     assert worker.process_one()
     assert not worker.process_one()
@@ -200,7 +207,7 @@ def test_single_part_reuses_result_without_event_model_call(capture):
     result = event_analysis(capture)
     assert result["basis"] == "part"
     assert result["status"] == "succeeded"
-    assert result["result"]["matched"] is False
+    assert result["result"]["items"][0]["verdict"] == "not_confirmed"
     assert capture.repository.get_event_synthesis(capture.bundle.event_id) is None
 
 
@@ -213,13 +220,13 @@ def test_event_synthesis_waits_for_capture_upload_and_all_auto_results(capture):
     assert repository.claim_event_analysis() is None  # 아직 촬영 중
     last = ready_part(capture, 3, final=True, queue=False)
     assert repository.claim_event_analysis() is None  # 자동 분석 미등록
-    repository.queue_auto_analysis(last, "test-model", "test question")
+    repository.queue_auto_analysis(last, "test-model")
     assert repository.claim_event_analysis() is None  # 분석 대기 중
     part_job = repository.claim_analysis()
     assert repository.claim_event_analysis() is None  # 분석 실행 중
-    repository.finish_analysis(part_job["id"], {"matched": True, "analysis": "물건을 들고 나감"}, None, 1)
+    repository.finish_analysis(part_job["id"], result_for(part_job["questions"], "물건을 들고 나감"), None, 1)
     analyzer = Mock()
-    analyzer.synthesize.return_value = AnalysisResult(matched=True, analysis="들어온 사람이 물건을 들고 나감")
+    analyzer.synthesize.return_value = AnalysisResult.model_validate(result_for(part_job["questions"], "들어온 사람이 물건을 들고 나감"))
     worker = AnalysisWorker(repository, analyzer, 5)
     assert worker.process_one()
     assert not worker.process_one()
@@ -229,7 +236,7 @@ def test_event_synthesis_waits_for_capture_upload_and_all_auto_results(capture):
     final = event_analysis(capture)
     assert final["basis"] == "synthesis"
     assert final["status"] == "succeeded"
-    assert final["result"]["matched"] is True
+    assert final["result"]["items"][0]["verdict"] == "confirmed"
 
 
 def test_last_bundle_arriving_first_waits_for_missing_indices(capture):
@@ -275,28 +282,30 @@ def test_event_claim_is_unique_and_running_job_is_not_retried_after_restart(capt
 
 def test_question_changes_apply_to_next_event(capture):
     repository = capture.repository
-    repository.save_question(capture.owner_id, "첫 질문")
+    original = questions("첫 질문")
+    repository.save_questions(capture.owner_id, original)
     ready_part(capture, 1)
-    repository.save_question(capture.owner_id, "새 질문")
+    changed = [{**original[0], "question": "새 질문"}]
+    repository.save_questions(capture.owner_id, changed)
     ready_part(capture, 2, final=True)
-    assert [s["question"] for s in repository.event_part_analyses(capture.bundle.event_id)] == ["첫 질문", "첫 질문"]
+    assert [s["questions"] for s in repository.event_part_analyses(capture.bundle.event_id)] == [original, original]
     capture.bundle = capture.bundle.model_copy(update={"event_id": capture.bundle.run_id + "_e000002"})
     ready_part(capture, 1, final=True)
-    assert repository.event_part_analyses(capture.bundle.event_id)[0]["question"] == "새 질문"
+    assert repository.event_part_analyses(capture.bundle.event_id)[0]["questions"] == changed
 
 
 def test_manual_analysis_does_not_replace_auto_source(capture):
     ready_part(capture, 1)
     finish_part(capture.repository)
     part_id = ready_part(capture, 2, final=True, queue=False)
-    capture.repository.create_analysis(part_id, capture.owner_id, "수동 질문", "test-model")
+    capture.repository.create_analysis(part_id, capture.owner_id, questions("수동 질문"), "test-model")
     finish_part(capture.repository)
     assert capture.repository.claim_event_analysis() is None
-    capture.repository.queue_auto_analysis(part_id, "test-model", "test question")
+    capture.repository.queue_auto_analysis(part_id, "test-model")
     finish_part(capture.repository)
     job = capture.repository.claim_event_analysis()
     assert len(job["sources"]) == 2
-    assert all(s["question"] == "test question" for s in job["sources"])
+    assert all(s["questions"][0]["question"] == DEFAULT_QUESTION_TEXT for s in job["sources"])
 
 
 def test_manifest_rescan_restores_final_count_for_existing_event(capture):

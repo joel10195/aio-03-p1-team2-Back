@@ -41,23 +41,48 @@ class AsyncMotionRepository:
                 "DATABASE_UNAVAILABLE", "비전 DB에 연결하지 못했습니다.", 503
             ) from exc
 
-    async def get_question(self, owner_id: str) -> DataObject | None:
+    async def get_questions(self, owner_id: str) -> DataObject | None:
         rows = await self.execute(
             self.reader.table("motion_analysis_questions")
-            .select("question,updated_at")
+            .select("questions,updated_at")
             .eq("user_id", owner_id)
             .limit(1)
         )
         return rows[0] if rows else None
 
-    async def save_question(self, owner_id: str, question: str) -> DataObject:
+    async def save_questions(self, owner_id: str, questions: list[DataObject]) -> DataObject:
         rows = await self.execute(
             self.client.table("motion_analysis_questions").upsert(
-                {"user_id": owner_id, "question": question, "updated_at": now()},
+                {"user_id": owner_id, "questions": questions, "updated_at": now()},
                 on_conflict="user_id",
             )
         )
-        return {key: rows[0][key] for key in ("question", "updated_at")}
+        return {key: rows[0][key] for key in ("questions", "updated_at")}
+
+    async def ensure_questions(self, owner_id: str, questions: list[DataObject]) -> DataObject:
+        await self.execute(self.client.table("motion_analysis_questions").upsert(
+            {"user_id": owner_id, "questions": questions},
+            on_conflict="user_id", ignore_duplicates=True,
+        ))
+        return await self.get_questions(owner_id)
+
+    async def list_cameras(self, owner_id: str) -> list[DataObject]:
+        return await self.execute(
+            self.reader.table("cameras")
+            .select("id,name")
+            .eq("owner_id", owner_id)
+            .order("name")
+            .order("id")
+            .limit(100)
+        )
+
+    async def create_camera(self, camera_id: str, owner_id: str, name: str) -> DataObject:
+        rows = await self.execute(
+            self.client.table("cameras").insert(
+                {"id": camera_id, "owner_id": owner_id, "name": name}
+            )
+        )
+        return rows[0]
 
     async def camera(self, camera_id: str, owner_id: str) -> DataObject:
         rows = await self.execute(
@@ -166,15 +191,19 @@ class AsyncMotionRepository:
         return [{k: v for k, v in row.items() if k != "cameras"} for row in rows]
 
     async def list_events(
-        self, owner_id: str, run_id: str | None, limit: int
+        self, owner_id: str, run_id: str | None, limit: int, finished_only: bool = False
     ) -> list[DataObject]:
         query = self.reader.table("motion_events").select(
-            "*,motion_runs!inner(cameras!inner(owner_id))"
-        )
+            "*,motion_runs!inner(cameras!inner(owner_id)),"
+            "motion_event_analyses(status,result),"
+            "motion_parts(part_index,motion_analyses(status,result))"
+        ).eq("motion_parts.part_index", 1).eq("motion_parts.motion_analyses.origin", "auto")
         query = query.eq("motion_runs.cameras.owner_id", owner_id)
         if run_id is not None:
             await self.get_run(run_id, owner_id)
             query = query.eq("run_id", run_id)
+        if finished_only:
+            query = query.in_("capture_state", ["closed", "interrupted"])
         rows = await self.execute(
             query.order("detected_at", desc=True).order("id", desc=True).limit(limit)
         )
@@ -215,7 +244,7 @@ class AsyncMotionRepository:
         )
 
     async def create_analysis(
-        self, part_id: str, owner_id: str, question: str, model_name: str
+        self, part_id: str, owner_id: str, questions: list[DataObject], model_name: str
     ) -> DataObject:
         await self.get_part(part_id, owner_id)
         analysis_id = await self.execute(
@@ -224,7 +253,7 @@ class AsyncMotionRepository:
                 {
                     "p_part_id": part_id,
                     "p_owner_id": owner_id,
-                    "p_question": question,
+                    "p_questions": questions,
                     "p_model": model_name,
                 },
             )
@@ -238,7 +267,7 @@ class AsyncMotionRepository:
             rows = await self.execute(
                 self.reader.table("motion_parts")
                 .select(
-                    "id,part_index,metadata,motion_analyses(id,question,model_name,status,result,error_message,created_at,finished_at,latency_ms)"
+                    "id,part_index,metadata,motion_analyses(id,questions,model_name,status,result,error_message,created_at,finished_at,latency_ms)"
                 )
                 .eq("event_id", event_id)
                 .eq("motion_analyses.origin", "auto")
@@ -257,7 +286,7 @@ class AsyncMotionRepository:
                         **{
                             key: source.get(key)
                             for key in (
-                                "question",
+                                "questions",
                                 "model_name",
                                 "status",
                                 "result",
