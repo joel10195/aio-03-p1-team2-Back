@@ -9,9 +9,23 @@ class MotionEvidenceService:
         self.files = files
 
     async def list_events(
-        self, owner_id: str, run_id: str | None, limit: int
+        self, owner_id: str, run_id: str | None, limit: int, finished_only: bool = False
     ) -> list[DataObject]:
-        return await self.repository.list_events(owner_id, run_id, limit)
+        events = await self.repository.list_events(owner_id, run_id, limit, finished_only)
+        for event in events:
+            synthesis = event.pop("motion_event_analyses", None)
+            parts = event.pop("motion_parts", [])
+            source = synthesis
+            if event.get("final_part_index") == 1:
+                sources = parts[0].get("motion_analyses", []) if parts else []
+                source = sources[0] if sources else None
+            state = event["capture_state"]
+            status = source["status"] if source else "waiting"
+            event["analysis_status"] = (
+                state if state != "closed" else "waiting" if status == "queued" else status
+            )
+            event["result"] = source.get("result") if state == "closed" and status == "succeeded" else None
+        return events
 
     async def get_event(self, event_id: str, owner_id: str) -> DataObject:
         return await self.repository.get_event(event_id, owner_id)

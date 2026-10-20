@@ -16,7 +16,6 @@ from supabase import AsyncClient
 from backend.config import Settings
 from backend.common.supabase import SupabaseResources, build_worker_supabase
 from backend.vision.config import VisionSettings
-from backend.vision.models.analyses import DEFAULT_ANALYSIS_QUESTION
 from backend.vision.repositories.motion_repository import MotionRepository
 from backend.vision.repositories.async_motion_repository import AsyncMotionRepository
 from backend.vision.services.async_photo_reader import AsyncPhotoReader
@@ -89,7 +88,6 @@ def build_motion_services(
             files,
             storage,
             vision.gemini_model,
-            DEFAULT_ANALYSIS_QUESTION,
         )
         runtime = LocalMotionRuntime(
             partial(create_motion, settings=vision),

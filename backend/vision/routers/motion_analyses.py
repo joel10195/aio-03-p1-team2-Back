@@ -5,7 +5,8 @@ from backend.common.dependencies import User
 from backend.vision.dependencies import get_motion_analysis_service
 from backend.vision.models.analyses import (
     AnalysisCreate,
-    AnalysisQuestionRead,
+    AnalysisQuestionsRead,
+    QuestionsSave,
     AnalysisRead,
     EventAnalysisRead,
 )
@@ -15,21 +16,21 @@ from backend.vision.services.motion_analysis_service import MotionAnalysisServic
 router = APIRouter(prefix="/api/motion", tags=["모션 분석"])
 
 
-@router.get("/question", response_model=AnalysisQuestionRead)
-async def get_question(
+@router.get("/questions", response_model=AnalysisQuestionsRead)
+async def get_questions(
     user: User,
     service: Annotated[MotionAnalysisService, Depends(get_motion_analysis_service)],
 ):
-    return await service.get_question(user.id)
+    return await service.get_questions(user.id)
 
 
-@router.put("/question", response_model=AnalysisQuestionRead)
-async def save_question(
-    payload: AnalysisCreate,
+@router.put("/questions", response_model=AnalysisQuestionsRead)
+async def save_questions(
+    payload: QuestionsSave,
     user: User,
     service: Annotated[MotionAnalysisService, Depends(get_motion_analysis_service)],
 ):
-    return await service.save_question(user.id, payload.question)
+    return await service.save_questions(user.id, payload.questions)
 
 
 @router.post("/parts/{part_id}/analyses", response_model=AnalysisRead, status_code=202)
@@ -39,7 +40,7 @@ async def create_analysis(
     user: User,
     service: Annotated[MotionAnalysisService, Depends(get_motion_analysis_service)],
 ):
-    return await service.create(str(part_id), user.id, payload.question)
+    return await service.create(str(part_id), user.id, payload.questions)
 
 
 @router.get("/parts/{part_id}/analyses", response_model=list[AnalysisRead])

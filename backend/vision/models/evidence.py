@@ -3,6 +3,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .analyses import AnalysisQuestion, AnalysisResult
+
 
 class CaptureMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
@@ -24,6 +26,12 @@ class EventRead(BaseModel):
     detected_at: datetime
     capture_state: Literal["collecting", "closed", "interrupted"]
     final_part_index: int | None = None
+    questions: list[AnalysisQuestion]
+
+
+class EventListRead(EventRead):
+    analysis_status: Literal["collecting", "waiting", "interrupted", "running", "succeeded", "failed"]
+    result: AnalysisResult | None = None
 
 
 class PartRead(BaseModel):

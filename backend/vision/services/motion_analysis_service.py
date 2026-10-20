@@ -1,5 +1,8 @@
 from backend.vision.config import VisionSettings
-from backend.vision.models.analyses import DEFAULT_ANALYSIS_QUESTION
+from uuid import uuid4
+
+from backend.vision.models.analyses import DEFAULT_QUESTION_TEXT, QuestionInput
+from backend.vision.errors import ApplicationError
 from backend.vision.models.common import DataObject
 from backend.vision.repositories.async_motion_repository import AsyncMotionRepository
 
@@ -9,18 +12,27 @@ class MotionAnalysisService:
         self.repository = repository
         self.settings = settings
 
-    async def get_question(self, owner_id: str) -> DataObject:
-        return await self.repository.get_question(owner_id) or {
-            "question": DEFAULT_ANALYSIS_QUESTION,
-            "updated_at": None,
-        }
+    async def get_questions(self, owner_id: str) -> DataObject:
+        saved = await self.repository.get_questions(owner_id)
+        if saved is not None:
+            return saved
+        return await self.repository.ensure_questions(owner_id, [
+            {"id": str(uuid4()), "question": DEFAULT_QUESTION_TEXT}
+        ])
 
-    async def save_question(self, owner_id: str, question: str) -> DataObject:
-        return await self.repository.save_question(owner_id, question.strip())
+    async def _assign_questions(self, owner_id: str, inputs: list[QuestionInput]) -> list[DataObject]:
+        current = await self.get_questions(owner_id)
+        owned_ids = {q["id"] for q in current["questions"]}
+        if any(q.id is not None and str(q.id) not in owned_ids for q in inputs):
+            raise ApplicationError("INVALID_QUESTION", "저장된 본인 질문의 ID가 아닙니다. 설정을 다시 열어 주세요.", 422)
+        return [{"id": str(q.id or uuid4()), "question": q.question} for q in inputs]
 
-    async def create(self, part_id: str, owner_id: str, question: str) -> DataObject:
+    async def save_questions(self, owner_id: str, inputs: list[QuestionInput]) -> DataObject:
+        return await self.repository.save_questions(owner_id, await self._assign_questions(owner_id, inputs))
+
+    async def create(self, part_id: str, owner_id: str, inputs: list[QuestionInput]) -> DataObject:
         return await self.repository.create_analysis(
-            part_id, owner_id, question, self.settings.gemini_model
+            part_id, owner_id, await self._assign_questions(owner_id, inputs), self.settings.gemini_model
         )
 
     async def get(self, analysis_id: str, owner_id: str) -> DataObject:
@@ -31,7 +43,7 @@ class MotionAnalysisService:
 
     async def get_event(self, event_id: str, owner_id: str) -> DataObject:
         event = await self.repository.get_event(event_id, owner_id)
-        response = {"event_id": event_id}
+        response = {"event_id": event_id, "questions": event["questions"]}
         if event["capture_state"] != "closed":
             return {**response, "status": event["capture_state"]}
         final_index = event["final_part_index"]
