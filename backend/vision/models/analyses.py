@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from .common import RequestModel
 
@@ -44,8 +44,13 @@ class AnalysisCreate(QuestionsSave):
     pass
 
 
+class QuestionSettingsSave(QuestionsSave):
+    notify_on_uncertain: StrictBool = False
+
+
 class AnalysisQuestionsRead(BaseModel):
     questions: list[AnalysisQuestion]
+    notify_on_uncertain: bool = False
     updated_at: datetime
 
 

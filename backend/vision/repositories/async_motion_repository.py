@@ -44,20 +44,20 @@ class AsyncMotionRepository:
     async def get_questions(self, owner_id: str) -> DataObject | None:
         rows = await self.execute(
             self.reader.table("motion_analysis_questions")
-            .select("questions,updated_at")
+            .select("questions,notify_on_uncertain,updated_at")
             .eq("user_id", owner_id)
             .limit(1)
         )
         return rows[0] if rows else None
 
-    async def save_questions(self, owner_id: str, questions: list[DataObject]) -> DataObject:
+    async def save_questions(self, owner_id: str, questions: list[DataObject], notify_on_uncertain: bool = False) -> DataObject:
         rows = await self.execute(
             self.client.table("motion_analysis_questions").upsert(
-                {"user_id": owner_id, "questions": questions, "updated_at": now()},
+                {"user_id": owner_id, "questions": questions, "notify_on_uncertain": notify_on_uncertain, "updated_at": now()},
                 on_conflict="user_id",
             )
         )
-        return {key: rows[0][key] for key in ("questions", "updated_at")}
+        return {key: rows[0][key] for key in ("questions", "notify_on_uncertain", "updated_at")}
 
     async def ensure_questions(self, owner_id: str, questions: list[DataObject]) -> DataObject:
         await self.execute(self.client.table("motion_analysis_questions").upsert(

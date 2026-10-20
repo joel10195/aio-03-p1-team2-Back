@@ -27,8 +27,8 @@ class MotionAnalysisService:
             raise ApplicationError("INVALID_QUESTION", "저장된 본인 질문의 ID가 아닙니다. 설정을 다시 열어 주세요.", 422)
         return [{"id": str(q.id or uuid4()), "question": q.question} for q in inputs]
 
-    async def save_questions(self, owner_id: str, inputs: list[QuestionInput]) -> DataObject:
-        return await self.repository.save_questions(owner_id, await self._assign_questions(owner_id, inputs))
+    async def save_questions(self, owner_id: str, inputs: list[QuestionInput], notify_on_uncertain: bool = False) -> DataObject:
+        return await self.repository.save_questions(owner_id, await self._assign_questions(owner_id, inputs), notify_on_uncertain)
 
     async def create(self, part_id: str, owner_id: str, inputs: list[QuestionInput]) -> DataObject:
         return await self.repository.create_analysis(

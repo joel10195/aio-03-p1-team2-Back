@@ -64,6 +64,7 @@ class Settings:
         default_factory=lambda: os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""), repr=False
     )
     supabase_timeout_sec: float = 5
+    redis_url: str = field(default_factory=lambda: os.getenv("REDIS_URL", ""), repr=False)
 
     def __post_init__(self):
         self.supabase_publishable_key = (

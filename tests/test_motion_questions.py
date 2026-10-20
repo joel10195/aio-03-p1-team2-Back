@@ -40,9 +40,10 @@ def test_questions_assign_server_ids_keep_owned_ids_and_reject_foreign_ids(quest
     other_headers, _ = env.headers()
     url = '/api/motion/questions'
     initial = client.get(url, headers=headers).json()
+    assert initial['notify_on_uncertain'] is False
     assert UUID(initial['questions'][0]['id']).version == 4
     assert client.get(url, headers=headers).json() == initial
-    saved = client.put(url, headers=headers, json={'questions': [
+    saved = client.put(url, headers=headers, json={'notify_on_uncertain': True, 'questions': [
         {**initial['questions'][0], 'question': '  물건 누가 가져갔는지 확인해줘  '},
         {'question': '사람이 넘어졌나요?'},
     ]})
@@ -52,6 +53,8 @@ def test_questions_assign_server_ids_keep_owned_ids_and_reject_foreign_ids(quest
     assert questions[0]['question'] == '물건 누가 가져갔는지 확인해줘'
     assert UUID(questions[1]['id']).version == 4 and questions[1]['id'] != questions[0]['id']
     assert rows[owner]['questions'] == questions
+    assert client.get(url, headers=headers).json()['notify_on_uncertain'] is True
+    assert client.put(url, headers=headers, json={'questions': questions, 'notify_on_uncertain': 'false'}).status_code == 422
     assert client.put(url, headers=other_headers, json={'questions': questions}).status_code == 422
     assert client.get('/api/motion/question', headers=headers).status_code == 404
 
