@@ -14,6 +14,7 @@ from filelock import FileLock, Timeout
 from supabase import AsyncClient
 
 from backend.config import Settings
+from backend.notifications.realtime import NotificationPublisher
 from backend.common.supabase import SupabaseResources, build_worker_supabase
 from backend.vision.config import VisionSettings
 from backend.vision.repositories.motion_repository import MotionRepository
@@ -105,7 +106,9 @@ def build_motion_services(
                 vision.gemini_max_image_bytes,
             )
             resources.callback(analyzer.close)
-            worker = AnalysisWorker(repository, analyzer, vision.gemini_timeout_sec)
+            publisher = NotificationPublisher(settings.redis_url)
+            resources.callback(publisher.close)
+            worker = AnalysisWorker(repository, analyzer, vision.gemini_timeout_sec, publisher)
             worker.start()
             resources.callback(worker.close)
 

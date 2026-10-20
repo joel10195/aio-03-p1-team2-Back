@@ -9,6 +9,7 @@ data/
 *.pyc
 *.sql
 !docs/web_supabase.sql
+!docs/notifications.sql
 !docs/migrate_motion_questions.sql
 backend/vision/repositories/schema.sql
 tests/*
@@ -28,3 +29,5 @@ tests/*
 # 원격 연결 전용 설정 및 시작 검증
 !tests/test_config_environment.py
 !tests/test_vision_startup.py
+!tests/check_notifications_sql.mjs
+!tests/test_notifications.py

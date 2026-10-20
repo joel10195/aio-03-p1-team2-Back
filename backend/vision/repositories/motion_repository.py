@@ -192,11 +192,11 @@ class MotionRepository:
         return self.execute(self.client.rpc("motion_claim_analysis", {}))
 
     def finish_analysis(self, analysis_id: str, result: DataObject | None,
-                        error_message: str | None, latency_ms: int) -> None:
-        self.execute(self.client.table("motion_analyses").update({
-            "status": "succeeded" if result is not None else "failed", "result": result,
-            "error_message": error_message, "finished_at": now(), "latency_ms": latency_ms,
-        }).eq("id", analysis_id).eq("status", "running"))
+                        error_message: str | None, latency_ms: int) -> DataObject | None:
+        return self.execute(self.client.rpc("notification_finish_analysis", {
+            "p_analysis_id": analysis_id, "p_is_event": False, "p_result": result,
+            "p_error": error_message, "p_latency_ms": latency_ms,
+        }))
 
     def event_part_analyses(self, event_id: str) -> list[DataObject]:
         # 종합 작업 자체는 RPC가 전체 입력을 읽습니다. 조회는 페이지를 이어 읽어 누락을 막습니다.
@@ -230,8 +230,8 @@ class MotionRepository:
         return self.execute(self.client.rpc("motion_claim_event_analysis", {}))
 
     def finish_event_analysis(self, analysis_id: str, result: DataObject | None,
-                              error_message: str | None, latency_ms: int) -> None:
-        self.execute(self.client.table("motion_event_analyses").update({
-            "status": "succeeded" if result is not None else "failed", "result": result,
-            "error_message": error_message, "finished_at": now(), "latency_ms": latency_ms,
-        }).eq("id", analysis_id).eq("status", "running"))
+                              error_message: str | None, latency_ms: int) -> DataObject | None:
+        return self.execute(self.client.rpc("notification_finish_analysis", {
+            "p_analysis_id": analysis_id, "p_is_event": True, "p_result": result,
+            "p_error": error_message, "p_latency_ms": latency_ms,
+        }))

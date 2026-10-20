@@ -13,6 +13,7 @@ from backend.config import Settings
 from backend.feedback.router import router as feedback_router
 from backend.login.router import router as login_router
 from backend.notifications.router import router as notifications_router
+from backend.notifications.realtime import subscriber_client
 from backend.users.router import router as users_router
 from postgrest.exceptions import APIError
 from backend.vision.composition import build_motion_services
@@ -37,6 +38,7 @@ def create_app(
         settings.prepare()
         app.state.settings = settings
         app.state.vision_settings = vision_settings
+        app.state.notification_redis = subscriber_client(settings.redis_url)
         async with build_supabase(settings) as supabase:
             app.state.supabase = supabase
             context = build_motion_services(
@@ -46,7 +48,11 @@ def create_app(
             try:
                 yield
             finally:
-                await asyncio.to_thread(context.__exit__, None, None, None)
+                try:
+                    await asyncio.to_thread(context.__exit__, None, None, None)
+                finally:
+                    if app.state.notification_redis is not None:
+                        await app.state.notification_redis.aclose()
 
     app = FastAPI(
         title="NoteCam 백엔드",
