@@ -70,14 +70,13 @@ def build_motion_services(
             ) from exc
 
         # HTTP 풀에는 인증 헤더를 저장하지 않습니다. 요청별 SDK가 자기 헤더를 보냅니다.
-        # DB 세션 잠금을 사용하지 않으므로 DB당 서버 1개·worker 1개로 운영합니다.
+        # 공유 DB에서 다른 서버의 진행 중 작업을 시작 시 일괄 정리하지 않습니다.
         if supabase is None:
             raise ValueError("비전 API에는 공용 비동기 Supabase 연결이 필요합니다.")
         worker_supabase = resources.enter_context(build_worker_supabase(settings))
         http, client = supabase.http, supabase.server
         repository = MotionRepository(worker_supabase.server)
         repository.check_schema()
-        repository.recover()
         files = LocalFileStore(root / "captures")
         storage = SupabasePhotoStore(
             settings.supabase_url, settings.supabase_secret_key
