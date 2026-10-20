@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.admin.router import router as admin_router
+from backend.admin.vision_router import router as admin_vision_router
 from backend.common.supabase import build_supabase
 from backend.config import Settings
 from backend.feedback.router import router as feedback_router
@@ -90,6 +91,7 @@ def create_app(
         notifications_router,
         feedback_router,
         admin_router,
+        admin_vision_router,
         motion_runs.router,
         motion_evidence.router,
         motion_analyses.router,

@@ -6,6 +6,537 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/admin/cameras": {
+      "get": {
+        "tags": [
+          "관리자 비전"
+        ],
+        "summary": "Cameras",
+        "operationId": "cameras_api_admin_cameras_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AdminCameraRead"
+                  },
+                  "title": "Response Cameras Api Admin Cameras Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/cameras/{camera_id}/events": {
+      "get": {
+        "tags": [
+          "관리자 비전"
+        ],
+        "summary": "Camera Events",
+        "operationId": "camera_events_api_admin_cameras__camera_id__events_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "camera_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Camera Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "finished_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Finished Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EventListRead"
+                  },
+                  "title": "Response Camera Events Api Admin Cameras  Camera Id  Events Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/events/{event_id}": {
+      "get": {
+        "tags": [
+          "관리자 비전"
+        ],
+        "summary": "Event",
+        "operationId": "event_api_admin_events__event_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}_e[0-9]{6}$",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/events/{event_id}/parts": {
+      "get": {
+        "tags": [
+          "관리자 비전"
+        ],
+        "summary": "Parts",
+        "operationId": "parts_api_admin_events__event_id__parts_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}_e[0-9]{6}$",
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "After"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PartRead"
+                  },
+                  "title": "Response Parts Api Admin Events  Event Id  Parts Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/parts/{part_id}": {
+      "get": {
+        "tags": [
+          "관리자 비전"
+        ],
+        "summary": "Part",
+        "operationId": "part_api_admin_parts__part_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "part_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Part Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/photos/{photo_id}/content": {
+      "get": {
+        "tags": [
+          "관리자 비전"
+        ],
+        "summary": "Photo",
+        "operationId": "photo_api_admin_photos__photo_id__content_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "photo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Photo Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/jpeg": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/parts/{part_id}/analyses": {
+      "get": {
+        "tags": [
+          "관리자 비전"
+        ],
+        "summary": "Analyses",
+        "operationId": "analyses_api_admin_parts__part_id__analyses_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "part_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Part Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AnalysisRead"
+                  },
+                  "title": "Response Analyses Api Admin Parts  Part Id  Analyses Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/analyses/{analysis_id}": {
+      "get": {
+        "tags": [
+          "관리자 비전"
+        ],
+        "summary": "Analysis",
+        "operationId": "analysis_api_admin_analyses__analysis_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "analysis_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Analysis Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/events/{event_id}/analysis": {
+      "get": {
+        "tags": [
+          "관리자 비전"
+        ],
+        "summary": "Event Analysis",
+        "operationId": "event_analysis_api_admin_events__event_id__analysis_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}_e[0-9]{6}$",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventAnalysisRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/register": {
       "post": {
         "tags": [
@@ -2041,6 +2572,275 @@
   },
   "components": {
     "schemas": {
+      "AdminCameraRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "owner_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Owner Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "owner_id",
+          "name"
+        ],
+        "title": "AdminCameraRead"
+      },
+      "AnalysisItem": {
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Question Id"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "not_confirmed",
+              "uncertain"
+            ],
+            "title": "Verdict"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Summary"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "question_id",
+          "verdict",
+          "summary"
+        ],
+        "title": "AnalysisItem"
+      },
+      "AnalysisQuestion": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Question"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "question"
+        ],
+        "title": "AnalysisQuestion"
+      },
+      "AnalysisQuestionsRead": {
+        "properties": {
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisQuestion"
+            },
+            "type": "array",
+            "title": "Questions"
+          },
+          "notify_on_uncertain": {
+            "type": "boolean",
+            "title": "Notify On Uncertain",
+            "default": false
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "questions",
+          "updated_at"
+        ],
+        "title": "AnalysisQuestionsRead"
+      },
+      "CameraCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "CameraCreate"
+      },
+      "CameraRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "CameraRead"
+      },
+      "EventListRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "detected_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Detected At"
+          },
+          "capture_state": {
+            "type": "string",
+            "enum": [
+              "collecting",
+              "closed",
+              "interrupted"
+            ],
+            "title": "Capture State"
+          },
+          "final_part_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Part Index"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisQuestion"
+            },
+            "type": "array",
+            "title": "Questions"
+          },
+          "analysis_status": {
+            "type": "string",
+            "enum": [
+              "collecting",
+              "waiting",
+              "interrupted",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Analysis Status"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "run_id",
+          "detected_at",
+          "capture_state",
+          "questions",
+          "analysis_status"
+        ],
+        "title": "EventListRead"
+      },
+      "QuestionInput": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Question"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "QuestionInput"
+      },
+      "QuestionSettingsSave": {
+        "properties": {
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionInput"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Questions"
+          },
+          "notify_on_uncertain": {
+            "type": "boolean",
+            "title": "Notify On Uncertain",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "questions"
+        ],
+        "title": "QuestionSettingsSave"
+      },
       "AdminFeedbackUpdate": {
         "properties": {
           "status": {
@@ -2295,9 +3095,12 @@
             ],
             "title": "Origin"
           },
-          "question": {
-            "type": "string",
-            "title": "Question"
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisQuestion"
+            },
+            "type": "array",
+            "title": "Questions"
           },
           "model_name": {
             "type": "string",
@@ -2368,7 +3171,7 @@
           "id",
           "part_id",
           "origin",
-          "question",
+          "questions",
           "model_name",
           "status",
           "created_at"
@@ -2377,22 +3180,20 @@
       },
       "AnalysisResult": {
         "properties": {
-          "matched": {
-            "type": "boolean",
-            "title": "Matched"
-          },
-          "analysis": {
-            "type": "string",
-            "maxLength": 2000,
-            "minLength": 1,
-            "title": "Analysis"
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisItem"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Items"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "matched",
-          "analysis"
+          "items"
         ],
         "title": "AnalysisResult"
       },
@@ -2647,16 +3448,12 @@
             ],
             "title": "Analysis Id"
           },
-          "question": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Question"
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisQuestion"
+            },
+            "type": "array",
+            "title": "Questions"
           },
           "model_name": {
             "anyOf": [
@@ -2729,7 +3526,8 @@
         "type": "object",
         "required": [
           "event_id",
-          "status"
+          "status",
+          "questions"
         ],
         "title": "EventAnalysisRead"
       },
@@ -2767,6 +3565,13 @@
               }
             ],
             "title": "Final Part Index"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisQuestion"
+            },
+            "type": "array",
+            "title": "Questions"
           }
         },
         "type": "object",
@@ -2774,7 +3579,8 @@
           "id",
           "run_id",
           "detected_at",
-          "capture_state"
+          "capture_state",
+          "questions"
         ],
         "title": "EventRead"
       },

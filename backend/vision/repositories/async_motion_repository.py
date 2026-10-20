@@ -143,10 +143,10 @@ class AsyncMotionRepository:
     async def get_part(self, part_id: str, owner_id: str | None = None) -> DataObject:
         return await self._owned("part", part_id, owner_id)
 
-    async def get_photo(self, photo_id: str, owner_id: str) -> DataObject:
+    async def get_photo(self, photo_id: str, owner_id: str | None) -> DataObject:
         return await self._owned("photo", photo_id, owner_id)
 
-    async def get_analysis(self, analysis_id: str, owner_id: str) -> DataObject:
+    async def get_analysis(self, analysis_id: str, owner_id: str | None) -> DataObject:
         return await self._owned("analysis", analysis_id, owner_id)
 
     async def create_run(self, run_id: str, camera_id: str, config: DataObject) -> None:
@@ -191,14 +191,18 @@ class AsyncMotionRepository:
         return [{k: v for k, v in row.items() if k != "cameras"} for row in rows]
 
     async def list_events(
-        self, owner_id: str, run_id: str | None, limit: int, finished_only: bool = False
+        self, owner_id: str | None, run_id: str | None, limit: int, finished_only: bool = False,
+        *, camera_id: str | None = None,
     ) -> list[DataObject]:
         query = self.reader.table("motion_events").select(
             "*,motion_runs!inner(cameras!inner(owner_id)),"
             "motion_event_analyses(status,result),"
             "motion_parts(part_index,motion_analyses(status,result))"
         ).eq("motion_parts.part_index", 1).eq("motion_parts.motion_analyses.origin", "auto")
-        query = query.eq("motion_runs.cameras.owner_id", owner_id)
+        if owner_id is not None:
+            query = query.eq("motion_runs.cameras.owner_id", owner_id)
+        if camera_id is not None:
+            query = query.eq("motion_runs.camera_id", camera_id)
         if run_id is not None:
             await self.get_run(run_id, owner_id)
             query = query.eq("run_id", run_id)
@@ -210,7 +214,7 @@ class AsyncMotionRepository:
         return [{k: v for k, v in row.items() if k != "motion_runs"} for row in rows]
 
     async def list_parts(
-        self, event_id: str, owner_id: str, after: int, limit: int
+        self, event_id: str, owner_id: str | None, after: int, limit: int
     ) -> list[DataObject]:
         await self.get_event(event_id, owner_id)
         return await self.execute(
@@ -231,7 +235,7 @@ class AsyncMotionRepository:
         )
 
     async def list_analyses(
-        self, part_id: str, owner_id: str, limit: int
+        self, part_id: str, owner_id: str | None, limit: int
     ) -> list[DataObject]:
         await self.get_part(part_id, owner_id)
         return await self.execute(

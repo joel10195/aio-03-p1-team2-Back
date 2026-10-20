@@ -21,7 +21,7 @@ const feedbackBody = draft => ({
 });
 
 export function createWebApi(baseUrl, getToken) {
-  async function request(path, { method = 'GET', body } = {}) {
+  async function request(path, { method = 'GET', body, binary = false } = {}) {
     const token = await getToken();
     const response = await fetch(baseUrl + path, {
       method,
@@ -36,7 +36,7 @@ export function createWebApi(baseUrl, getToken) {
       error.status = response.status;
       throw error;
     }
-    return response.status === 204 ? null : response.json();
+    return response.status === 204 ? null : binary ? response.blob() : response.json();
   }
   const page = async (path, convert, query = {}) => {
     const result = await request(path + '?' + new URLSearchParams(query));
@@ -74,5 +74,14 @@ export function createWebApi(baseUrl, getToken) {
       },
     }),
     auditLogs: (query = {}) => request('/api/admin/audit-logs?' + new URLSearchParams(query)),
+    adminCameras: (query = {}) => request('/api/admin/cameras?' + new URLSearchParams(query)),
+    adminCameraEvents: (id, query = {}) => request(`/api/admin/cameras/${id}/events?` + new URLSearchParams(query)),
+    adminEvent: id => request(`/api/admin/events/${id}`),
+    adminEventParts: (id, query = {}) => request(`/api/admin/events/${id}/parts?` + new URLSearchParams(query)),
+    adminPart: id => request(`/api/admin/parts/${id}`),
+    adminPhoto: id => request(`/api/admin/photos/${id}/content`, { binary: true }),
+    adminPartAnalyses: (id, query = {}) => request(`/api/admin/parts/${id}/analyses?` + new URLSearchParams(query)),
+    adminAnalysis: id => request(`/api/admin/analyses/${id}`),
+    adminEventAnalysis: id => request(`/api/admin/events/${id}/analysis`),
   };
 }

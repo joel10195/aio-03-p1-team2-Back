@@ -93,6 +93,32 @@ RPC는 서버 전용 키로만 실행할 수 있고 내부에서도 관리자의
 auth.users 삭제는 카메라·비전 기록 등 FK와 보존 정책을 먼저 합의해야 합니다.
 last_sign_in_at은 마지막 로그인 시각이며 실시간 온라인 여부가 아닙니다.
 
+## 관리자 비전 조회
+
+아래 GET API는 활성 관리자만 사용할 수 있습니다. 인증 누락은 401, 일반 사용자는 403,
+비전 비활성 상태에서는 503을 반환합니다. 일반 비전 API의 본인 소유권 검사는 유지합니다.
+관리자 조회는 서버 전용 SDK로 처리하며 DB 스키마나 RLS 변경이 필요하지 않습니다.
+
+| 경로 | 처리 |
+| --- | --- |
+| /api/admin/cameras | 전체 카메라. user_id(UUID) 필터, limit(기본 20, 최대 100), offset 지원 |
+| /api/admin/cameras/{camera_id}/events | 카메라 사건·분석 요약. limit, finished_only 지원 |
+| /api/admin/events/{event_id} | 사건 상세 |
+| /api/admin/events/{event_id}/parts | 사진 묶음 목록. after(묶음 순번), limit 지원 |
+| /api/admin/parts/{part_id} | 묶음 상세·사진 목록. content_url은 관리자 사진 경로 |
+| /api/admin/photos/{photo_id}/content | JPEG 원본. Bearer 인증 필요, private/no-store |
+| /api/admin/parts/{part_id}/analyses | 자동·수동 Gemini 분석 이력. limit 지원 |
+| /api/admin/analyses/{analysis_id} | 질문·모델·분석 상태·결과·오류 상세 |
+| /api/admin/events/{event_id}/analysis | 사건 전체 분석 결과 |
+
+목록은 배열을 반환합니다. 존재하지 않는 카메라·사건·묶음·사진·분석은 404입니다.
+사진 업로드가 pending이면 원본 조회는 409입니다. 분석 조회는 저장된 기록만 읽으며
+Gemini 호출이나 유료 재분석을 실행하지 않습니다. API 키는 응답에 포함하지 않습니다.
+
+Swagger의 '관리자 비전'에서 관리자 로그인 토큰으로 카메라 → 사건 → 묶음 → 사진/분석
+순서로 조회합니다. 프론트 호출 예시는 frontend_api.js의 adminCameras 등이며,
+adminPhoto는 인증 헤더를 포함해 JPEG를 Blob으로 반환합니다.
+
 ## 알림 유지
 
 GET /api/notifications, PATCH /api/notifications/{id}/read, GET /api/notifications/stream은 유지했습니다.

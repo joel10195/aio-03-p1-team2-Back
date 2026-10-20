@@ -35,13 +35,13 @@ class MotionAnalysisService:
             part_id, owner_id, await self._assign_questions(owner_id, inputs), self.settings.gemini_model
         )
 
-    async def get(self, analysis_id: str, owner_id: str) -> DataObject:
+    async def get(self, analysis_id: str, owner_id: str | None) -> DataObject:
         return await self.repository.get_analysis(analysis_id, owner_id)
 
-    async def list(self, part_id: str, owner_id: str, limit: int) -> list[DataObject]:
+    async def list(self, part_id: str, owner_id: str | None, limit: int) -> list[DataObject]:
         return await self.repository.list_analyses(part_id, owner_id, limit)
 
-    async def get_event(self, event_id: str, owner_id: str) -> DataObject:
+    async def get_event(self, event_id: str, owner_id: str | None) -> DataObject:
         event = await self.repository.get_event(event_id, owner_id)
         response = {"event_id": event_id, "questions": event["questions"]}
         if event["capture_state"] != "closed":

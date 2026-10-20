@@ -31,3 +31,4 @@ tests/*
 !tests/test_vision_startup.py
 !tests/check_notifications_sql.mjs
 !tests/test_notifications.py
+!tests/test_admin_vision.py
