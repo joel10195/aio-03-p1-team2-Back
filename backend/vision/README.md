@@ -67,55 +67,28 @@ API용 AsyncClient는 서버 이벤트 루프에서 사용하고, 이미지 변�
 원격 운영 DB를 쓰는 `dev` 서버와 운영 서버를 동시에 실행하지 마세요.
 이전 DB 세션 잠금은 HTTP 기반 SDK 연결에서는 사용하지 않습니다.
 
-## 개발 환경 선택
+## 원격 환경 설정
 
-| 실행 환경 | 선택하는 파일 | 연결 대상 |
-| --- | --- | --- |
-| `APP_ENV=dev-local` | `.env.dev.local` | Docker 없는 로컬 CLI native Supabase |
-| `APP_ENV=dev` | `.env.dev` | 기존 원격 운영 Supabase 프로젝트 |
+모든 실행 환경은 원격 Supabase만 사용합니다. 로컬 프로필과 로컬 CLI 설정 생성 경로는 제거했습니다.
+localhost·사설 IP와 HTTP Supabase 주소를 지정하면 서버 시작 시 오류가 발생합니다.
 
-설정 우선순위는 **실행 환경 변수 → 선택한 프로필 파일 → 공통 `.env` → 코드 기본값**입니다.
-공통 `.env`의 Gemini 키는 두 프로필에서 함께 사용할 수 있습니다.
-두 개발 프로필 모두 Supabase URL·Publishable 키·Secret 키를 요구합니다.
-`dev-local`은 로컬 주소만, `dev`는 원격 주소만 허용합니다.
-선택한 파일이 없거나 필수 접속 정보가 비어 있으면 명시적으로 오류를 반환합니다.
-`APP_ENV`를 지정하지 않으면 기존 `.env` 사용 방식이 유지됩니다.
-
-로컬 개발은 기존 native 스택을 확인하고 연결 정보를 생성합니다.
-실제 키가 있는 `.env.dev.local`과 `.env.dev`는 모두 Git에서 제외합니다.
+기본 실행은 `.env`를 읽습니다. 개발 설정을 나누려면 `.env.dev.example`을 `.env.dev`로 복사하고
+같은 원격 프로젝트의 `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`를 설정합니다.
+실제 키가 있는 `.env`와 `.env.dev`는 Git에서 제외됩니다.
 
 ```bash
-supabase stack list --workdir backend/vision/.local
-uv run python -m scripts.configure_dev --stack-id <기존_스택_ID>
-APP_ENV=dev-local uv run uvicorn backend.main:app --reload --no-access-log
+APP_ENV=dev uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --no-access-log
 ```
 
-`configure_dev`는 서비스를 새로 만들지 않고 기존 스택의 현재 주소·키를 읽어 `.env.dev.local`에 저장합니다.
-같은 명령을 다시 실행해도 파일에 추가한 Gemini 설정은 보존됩니다.
-CLI는 Git 분기별로 기본 스택을 구분하므로 분기를 바꾼 뒤에는 저장한 `SUPABASE_STACK_ID`로
-같은 스택을 지정해야 기존 개발 데이터를 재사용할 수 있습니다.
+설정 우선순위는 **실행 환경 변수 → `.env.dev`(dev 모드) → 공통 `.env` → 코드 기본값**입니다.
+공통 `.env`의 Gemini 키는 개발 설정에서도 사용할 수 있습니다.
+`APP_ENV` 기본값은 `production`이며 이때 `.env`와 실행 환경 변수만 읽습니다.
+기존 `local`·`dev-local` 모드는 오류를 반환하며 원격 설정으로 자동 대체하지 않습니다.
 
-원격 개발은 `.env.dev.example`을 `.env.dev`로 복사하고 운영 프로젝트의
-`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`를 설정합니다.
-원격 모드에서 만든 데이터는 해당 운영 Supabase에 저장됩니다.
-
-```bash
-APP_ENV=dev uv run uvicorn backend.main:app --reload --no-access-log
-```
-
-```bash
-supabase stack start --workdir backend/vision/.local --stack-id <기존_스택_ID> --runtime native --eager
-supabase stack status --workdir backend/vision/.local --stack-id <기존_스택_ID>
-```
-
-개인 카메라 테스트 화면이 설치된 환경에서는 같은 개발 설정으로 아래 진입점을 사용할 수 있습니다.
-
-```bash
-APP_ENV=dev-local uv run uvicorn backend.vision.local_main:app --host 127.0.0.1 --port 8001 --no-access-log
-```
-
-`local_main.py`와 `.local/`은 개인 테스트용이며 팀 저장소에서 제외됩니다.
-DB 스키마 변경은 자동 실행하지 않습니다. 로컬 DB에 `repositories/schema.sql`을 적용한 뒤 서버를 재시작합니다.
+백엔드·프런트는 개발 PC에서 실행해도 됩니다. Supabase DB·Auth·Storage만 원격 프로젝트를 사용합니다.
+`DATA_DIR`·`VISION_DATA_DIR`에는 업로드 대기 사진 등 서버 임시 파일을 보관합니다.
+기존 로컬 DB와 사진은 자동 삭제하거나 원격으로 이관하지 않습니다.
+DB 스키마는 서버 시작 때 자동 변경하지 않으며, 원격 프로젝트에 설치 SQL이 적용되어 있어야 합니다.
 
 ## 카메라 등록·선택
 
@@ -194,9 +167,11 @@ getUserMedia → 원본 해상도 JPEG, 10fps 목표 → 실행별 최신 1장 �
 분석 요청과 사건 종합에도 사용한 목록을 보관하므로 질문을 수정·삭제해도 과거 기록은 바뀌지 않습니다.
 수동 분석 `POST /api/motion/parts/{part_id}/analyses`도 동일한 `questions` 형식이며 현재 설정을 변경하지 않습니다.
 
-단일 질문 API와 이전 결과 형식은 지원하지 않습니다. 개발 DB 전환 시 서버를 중지하고
-비전 Storage 원본 및 로컬 `motion/captures`를 비운 뒤 `repositories/reset_questions_dev.sql`,
-`repositories/schema.sql` 순으로 적용합니다. 초기화는 비전 기록만 지우며 사용자·카메라는 보존합니다.
+단일 질문 API와 이전 결과 형식은 지원하지 않습니다. 구형 원격 DB는 서버를 중지하고
+[레거시 제거 및 전환 SQL](../../docs/migrate_motion_questions.sql)을 SQL Editor에서 전체 실행합니다.
+비전 기록·질문 설정을 초기화하고 구형 컬럼·RPC 제거와 현재 스키마 설치를 한 트랜잭션으로 처리합니다.
+사용자·프로필·카메라·피드백과 기존 Storage 원본은 유지합니다. 실행 중 작업이 있거나
+이미 전환된 스키마이면 초기화 전에 중단합니다. 마지막 검증 결과로 컬럼·RPC·권한을 확인합니다.
 새 DB에는 `schema.sql`만 적용합니다. 서버 기동은 검사만 하며 데이터 초기화를 실행하지 않습니다.
 
 ## Gemini SDK 분석 설정
@@ -206,7 +181,7 @@ getUserMedia → 원본 해상도 JPEG, 10fps 목표 → 실행별 최신 1장 �
 
 ```dotenv
 GEMINI_API_KEY=
-GEMINI_MODEL=gemini-3.8-flash
+GEMINI_MODEL=gemini-3.1-flash-lite
 ```
 
 키가 비어 있으면 감지·사진 저장은 동작하고 분석은 queued 상태로 기다립니다.

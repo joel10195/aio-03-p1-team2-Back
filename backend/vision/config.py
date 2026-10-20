@@ -43,7 +43,7 @@ class VisionSettings:
         default_factory=lambda: os.getenv("GEMINI_API_KEY", ""), repr=False
     )
     gemini_model: str = field(
-        default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+        default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
     )
     gemini_timeout_sec: float = 60
     gemini_max_image_bytes: int = 12 * 1024 * 1024
