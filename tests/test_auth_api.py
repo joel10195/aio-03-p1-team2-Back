@@ -41,6 +41,22 @@ def test_backend_login_preserves_password_and_returns_supabase_tokens(client, ap
     assert client.get("/api/auth/me", headers={"Authorization": "Bearer " + response.json()["access_token"]}).json()["id"] == result["user"]["id"]
 
 
+def test_discord_is_mounted_with_auth_and_sender_disabled(api_environment, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("DISCORD_AUTH_ENABLED", "false")
+    monkeypatch.setenv("DISCORD_SENDER_ENABLED", "false")
+    with TestClient(api_environment.app) as client:
+        response = client.get("/api/discord/config")
+        assert response.status_code == 200
+        assert response.json() == {"auth_ready": False}
+        assert response.headers["cache-control"] == "no-store"
+        assert client.post("/api/discord/start", json={"intent": "login"}).status_code == 503
+        assert client.get("/api/discord/connection").status_code == 401
+        assert not api_environment.seen
+    assert api_environment.app.state.discord is None
+
+
 @pytest.mark.parametrize("status,code,expected", [
     (400, "invalid_credentials", 401),
     (400, "email_not_confirmed", 403),
