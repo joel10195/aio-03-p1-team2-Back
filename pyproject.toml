@@ -16,6 +16,7 @@ dependencies = [
     "google-genai>=2.31.0",
     "filelock>=3.16,<5",
     "supabase>=2.32,<3",
+    "redis>=6,<8",
 ]
 [project.optional-dependencies]
 camera = ["opencv-python>=4.10,<5"]

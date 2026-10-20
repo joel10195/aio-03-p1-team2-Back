@@ -6,7 +6,7 @@ from backend.vision.dependencies import get_motion_analysis_service
 from backend.vision.models.analyses import (
     AnalysisCreate,
     AnalysisQuestionsRead,
-    QuestionsSave,
+    QuestionSettingsSave,
     AnalysisRead,
     EventAnalysisRead,
 )
@@ -26,11 +26,11 @@ async def get_questions(
 
 @router.put("/questions", response_model=AnalysisQuestionsRead)
 async def save_questions(
-    payload: QuestionsSave,
+    payload: QuestionSettingsSave,
     user: User,
     service: Annotated[MotionAnalysisService, Depends(get_motion_analysis_service)],
 ):
-    return await service.save_questions(user.id, payload.questions)
+    return await service.save_questions(user.id, payload.questions, payload.notify_on_uncertain)
 
 
 @router.post("/parts/{part_id}/analyses", response_model=AnalysisRead, status_code=202)

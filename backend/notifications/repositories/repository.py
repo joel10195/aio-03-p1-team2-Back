@@ -12,10 +12,6 @@ class NotificationRepository:
         except APIError as exc:
             raise HTTPException(503, "알림 DB 연결이 준비되지 않았습니다. notifications 테이블 계약을 확인하세요.") from exc
 
-    async def notifications(self, owner_id, limit=50, after=0):
-        query = self.client.table("notifications").select("*").eq("owner_id", owner_id).eq("kind", "motion").gt("id", after).order("id").limit(limit)
-        return (await self.execute(query)).data
-
     async def notifications_latest(self, owner_id, limit, offset):
         query = self.client.table("notifications").select("*", count="exact").eq("owner_id", owner_id).eq("kind", "motion").order("id", desc=True).range(offset, offset + limit - 1)
         result = await self.execute(query)

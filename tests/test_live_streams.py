@@ -1,8 +1,10 @@
-"""실제 HTTP의 SSE 재접속과 Supabase Auth 사용자 분리. DB는 호출하지 않습니다."""
-
+"""실제 HTTP SSE의 인증, 사용자 채널 분리, 재연결과 종료를 검증합니다."""
+import asyncio
+import json
 import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import httpx
 import uvicorn
@@ -12,58 +14,73 @@ def test_real_http_sse_reconnect(api_environment):
     env = api_environment
     headers, owner = env.headers()
     other_headers, other = env.headers(seconds=1)
-    notices = [
-        {"id": i, "event_id": "event", "camera_id": "camera", "kind": "motion",
-         "message": "motion", "created_at": "2026-01-01T00:00:00Z", "read": False}
-        for i in (1, 2)
-    ]
+    event_id = 'a' * 32 + '_e000001'
+    subscriptions = []
+
+    class Subscription:
+        def __init__(self):
+            self.acknowledged = False
+            self.sent = False
+            self.closed = False
+            subscriptions.append(self)
+
+        async def subscribe(self, channel):
+            self.channel = channel
+
+        async def get_message(self, **kwargs):
+            if not self.acknowledged:
+                self.acknowledged = True
+                return {'type': 'subscribe', 'channel': self.channel}
+            if self.channel.endswith(owner) and not self.sent:
+                self.sent = True
+                return {'type': 'message', 'data': json.dumps({'notification_id': 1, 'event_id': event_id})}
+            await asyncio.sleep(min(kwargs.get('timeout', 1), .02))
+
+        async def aclose(self):
+            self.closed = True
+
+    async def resources_close():
+        pass
 
     def notifications(request):
-        assert request.url.path == "/rest/v1/notifications"
-        user_id = request.url.params["owner_id"].removeprefix("eq.")
-        after = int(request.url.params["id"].removeprefix("gt."))
-        limit = int(request.url.params["limit"])
-        assert user_id in {owner, other}
-        items = [item for item in notices if item["id"] > after][:limit] if user_id == owner else []
-        return httpx.Response(200, json=items)
+        assert request.url.path == '/rest/v1/notifications'
+        assert request.url.params['owner_id'] in {'eq.' + owner, 'eq.' + other}
+        return httpx.Response(200, json=[], headers={'Content-Range': '*/0'})
 
     env.rest_handler.append(notifications)
-    # 미리 바인딩한 소켓을 전달해 포트 확보와 서버 시작 사이의 경쟁을 피합니다.
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        sock.listen()
-        server = uvicorn.Server(uvicorn.Config(env.app, log_level="error", access_log=False))
-        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        sock.bind(('127.0.0.1', 0)); sock.listen()
+        server = uvicorn.Server(uvicorn.Config(env.app, log_level='error', access_log=False))
+        thread = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
         thread.start()
         try:
             deadline = time.monotonic() + 5
             while not server.started:
-                assert thread.is_alive() and time.monotonic() < deadline, "server startup failed"
-                time.sleep(0.01)
-            with httpx.Client(base_url=f"http://127.0.0.1:{sock.getsockname()[1]}", timeout=3, trust_env=False) as client:
-                assert client.get("/api/notifications/stream").status_code == 401
-
-                def receive(auth, cursor=None):
-                    request_headers = {**auth, **({"Last-Event-ID": str(cursor)} if cursor else {})}
-                    with client.stream("GET", "/api/notifications/stream", headers=request_headers) as response:
+                assert thread.is_alive() and time.monotonic() < deadline
+                time.sleep(.01)
+            env.app.state.notification_redis = SimpleNamespace(pubsub=Subscription, aclose=resources_close)
+            with httpx.Client(base_url=f'http://127.0.0.1:{sock.getsockname()[1]}', timeout=3, trust_env=False) as client:
+                assert client.get('/api/notifications/stream').status_code == 401
+                for _ in range(2):
+                    with client.stream('GET', '/api/notifications/stream', headers=headers) as response:
                         assert response.status_code == 200
-                        assert response.headers["content-type"].startswith("text/event-stream")
+                        lines = []
                         for line in response.iter_lines():
-                            if line.startswith("id:"):
-                                return int(line[3:])
-                    raise AssertionError("notification not received")
-
-                assert receive(headers) == 1
-                assert receive(headers, cursor=1) == 2
-                with client.stream("GET", "/api/notifications/stream", headers=other_headers) as response:
+                            lines.append(line)
+                            if line.startswith('data:') and 'notification_id' in line:
+                                assert json.loads(line[5:]) == {'notification_id': 1, 'event_id': event_id}
+                                break
+                        assert 'event: ready' in lines
+                        assert 'event: notification.created' in lines
+                with client.stream('GET', '/api/notifications/stream', headers=other_headers) as response:
                     lines = list(response.iter_lines())
-                    assert lines[0] == ": connected"
-                    assert not any(line.startswith("id:") for line in lines)
-                assert client.get("/api/notifications/stream", headers={"Authorization": "Bearer invalid"}).status_code == 401
-                calls = [r for r in env.seen if r.url.path == "/rest/v1/notifications"]
-                assert any(r.url.params["owner_id"] == "eq." + other for r in calls)
-                assert all(r.url.params["owner_id"] == "eq." + owner for r in calls if r.url.params["id"] == "gt.1")
+                    assert 'event: ready' in lines
+                    assert not any('notification_id' in line for line in lines)
+                assert client.get('/api/notifications/stream', headers={'Authorization':'Bearer invalid'}).status_code == 401
+                # SSE는 연결당 한 번만 DB 준비를 확인하며 DB를 주기 조회하지 않습니다.
+                assert len([r for r in env.seen if r.url.path == '/rest/v1/notifications']) == 3
         finally:
             server.should_exit = True
             thread.join(timeout=5)
-            assert not thread.is_alive(), "SSE server did not shut down"
+            assert not thread.is_alive()
+        assert all(s.closed for s in subscriptions)

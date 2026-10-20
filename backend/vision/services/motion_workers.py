@@ -5,6 +5,7 @@ import queue
 import threading
 import time
 from pathlib import Path
+from backend.notifications.realtime import NotificationPublisher
 
 from backend.vision.errors import ApplicationError
 from backend.vision.models.common import DataObject
@@ -108,11 +109,13 @@ class IngestionWorker:
 
 class AnalysisWorker:
     def __init__(
-        self, repository: MotionRepository, analyzer: GeminiAnalyzer, timeout_sec: float
+        self, repository: MotionRepository, analyzer: GeminiAnalyzer, timeout_sec: float,
+        publisher: NotificationPublisher | None = None,
     ):
         self.repository = repository
         self.analyzer = analyzer
         self.timeout_sec = timeout_sec
+        self.publisher = publisher
         self._stop = threading.Event()
         self._thread = threading.Thread(
             target=self._run, name="motion-analysis", daemon=True
@@ -151,9 +154,11 @@ class AnalysisWorker:
                 else "분석을 완료하지 못했습니다."
             )
             logger.exception("Motion analysis failed: %s", job["id"])
-        self.repository.finish_analysis(
+        notice = self.repository.finish_analysis(
             job["id"], result, error_message, round((time.monotonic() - started) * 1000)
         )
+        if self.publisher is not None:
+            self.publisher.publish(notice)
         return True
 
     def _process_event(self, job: DataObject) -> None:
@@ -174,9 +179,11 @@ class AnalysisWorker:
                 else "사건 전체 분석을 완료하지 못했습니다."
             )
             logger.exception("Motion event analysis failed: %s", job["id"])
-        self.repository.finish_event_analysis(
+        notice = self.repository.finish_event_analysis(
             job["id"], result, error_message, round((time.monotonic() - started) * 1000)
         )
+        if self.publisher is not None:
+            self.publisher.publish(notice)
 
     def _run(self) -> None:
         while not self._stop.is_set():
