@@ -1,7 +1,7 @@
-# 독립 Discord 기능
+# Discord 로그인·알림
 
-이 브랜치는 기능 구현·독립 검증까지 포함합니다. `backend/main.py`, 기존 로그인/알림/비전 코드는 수정하지 않았습니다.
-실행 중인 서버에 자동으로 mount되지 않으며 원격 SQL 적용·봇 설치·실제 DM 발송·배포를 수행하지 않습니다.
+`backend/main.py`에 API와 lifespan을 연결했습니다. 로그인·자동 발송은 환경 변수로 활성화하며 기본값은 false입니다.
+원격 SQL 적용·프로바이더 설정·봇 설치가 필요합니다. 코드 통합만으로 실제 DM을 발송하거나 배포하지 않습니다.
 
 ## 계약
 
@@ -27,18 +27,7 @@ Supabase의 검증된 `identities[].id`만 Discord ID로 사용하며 수정 가
 3. Supabase Discord provider에 Client ID/Client Secret을 설정하고 Enable Manual Linking을 켭니다.
 4. Supabase redirect allow list에 `DISCORD_APP_URL/auth/discord/callback`을 등록합니다.
 5. 이 폴더의 `.env.example` 항목을 환경 파일에 추가합니다. OAuth/발송은 기본 false입니다.
-6. 서버 `main`의 Supabase lifespan 안에서 아래 context를 열고 router를 등록합니다. 이것은 다음 통합 커밋의 작업입니다.
-
-```python
-from backend.discord.router import router as discord_router, lifespan as discord_lifespan
-
-# app.state.supabase가 준비된 기존 lifespan 안:
-async with discord_lifespan(app):
-    yield
-
-# create_app에서:
-app.include_router(discord_router)
-```
+6. 프론트와 백엔드를 같은 환경으로 실행합니다. 로컬 개발에서는 `DISCORD_APP_URL`과 CORS 허용 주소를 실행 중인 프론트 origin에 맞춥니다.
 
 Discord 로그인 설정은 Supabase가 관리하므로 OAuth Client Secret을 프론트에 전달하지 않습니다.
 봇 토큰은 서버 환경 변수에만 둡니다. DM을 위해 Message Content Intent나 Gateway 연결은 필요하지 않습니다.
@@ -54,7 +43,7 @@ Discord 로그인 설정은 Supabase가 관리하므로 OAuth Client Secret을 �
 - 403은 수신 설정을 끄고 오류를 표시합니다. 기존 사건/분석/앱 내 알림에는 영향을 주지 않습니다.
 - `notification_id`를 Discord nonce로 보내 단기 중복을 막습니다. API 수신 후 DB 기록 전에 서버가 죽는 경우 등, Discord nonce 보관 시간을 넘는 장애에서 정확히 한 번 발송까지 보장하지는 않습니다.
 - 끄기/해제 전에 이미 Discord로 전송 중인 요청은 회수할 수 없습니다.
-- DM 링크는 `/?event=<event_id>`입니다. App에서 로그인 완료 후 사건을 여는 통합이 필요하며 기존 사건 API 소유권 검사를 유지해야 합니다.
+- DM 링크는 `/?event=<event_id>`입니다. App에서 로그인 완료 후 기존 사건 상세 창을 열며 사건 API 소유권 검사를 유지합니다.
 
 ## 실행 가능한 검증
 

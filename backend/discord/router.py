@@ -1,4 +1,4 @@
-"""통합 전에는 독립 FastAPI 테스트 앱에서만 mount합니다."""
+"""Discord 로그인·연결 API와 서버 수명에 묶인 발송 작업."""
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
