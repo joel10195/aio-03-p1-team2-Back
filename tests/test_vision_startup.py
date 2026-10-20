@@ -2,15 +2,22 @@
 
 import subprocess
 import sys
+import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import httpx
 from filelock import FileLock
 
 from backend.config import Settings
+from backend.common.supabase import create_sync_supabase_client
 from backend.vision.config import VisionSettings
+from backend.vision.models.runs import RunCreate
 from backend.vision import composition
 
 
@@ -146,3 +153,64 @@ def test_shutdown_on_another_thread_releases_file_lock(tmp_path, monkeypatch):
             shutdown.submit(context.__exit__, None, None, None).result(timeout=5)
     with FileLock(tmp_path / "motion" / ".runtime.lock", timeout=0):
         pass
+
+
+def test_startup_preserves_other_server_run_and_shutdown_finishes_own(tmp_path, monkeypatch):
+    other_id, own_id = '1' * 32, '2' * 32
+    runs = {other_id: {'status': 'running'}, own_id: {'status': 'starting'}}
+    settings = Settings(
+        app_env='test', supabase_url='https://project.example.com',
+        supabase_publishable_key='sb_publishable_test', supabase_secret_key='sb_secret_test',
+    )
+
+    def handle(request):
+        if request.method == 'GET':
+            return httpx.Response(200, json=[])
+        payload = json.loads(request.content)
+        if request.url.path == '/rest/v1/rpc/motion_recover':
+            for run in runs.values():
+                if run['status'] in {'starting', 'running', 'stopping'}:
+                    run['status'] = 'failed'
+        elif request.url.path == '/rest/v1/rpc/motion_start_run':
+            run = runs[payload['p_run_id']]
+            if run['status'] in {'starting', 'running', 'stopping'}:
+                run.update(status='running', started_at=payload['p_started_at'])
+        elif request.url.path == '/rest/v1/rpc/motion_finish_run':
+            runs[payload['p_run_id']]['status'] = payload['p_status']
+        else:
+            raise AssertionError(f'Unexpected request: {request.url.path}')
+        return httpx.Response(200, json=None)
+
+    @contextmanager
+    def worker_resources(config):
+        with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+            yield SimpleNamespace(server=create_sync_supabase_client(config, http))
+
+    stopped, started = threading.Event(), threading.Event()
+
+    class Engine:
+        def start(self, *, on_started, **kwargs):
+            on_started(datetime.now(UTC))
+            started.set()
+            assert stopped.wait(5), 'The runtime must stop its own capture on shutdown'
+
+        def stop(self):
+            stopped.set()
+
+    monkeypatch.setattr(composition, 'build_worker_supabase', worker_resources)
+    monkeypatch.setattr(composition, 'SupabasePhotoStore',
+                        lambda *args: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(composition, 'IngestionWorker',
+                        lambda *args: SimpleNamespace(start=lambda: None, close=lambda: None, notify=None))
+    monkeypatch.setattr(composition, 'create_motion',
+                        lambda *args, **kwargs: (Engine(), SimpleNamespace(close=lambda: None)))
+    shared = SimpleNamespace(server=SimpleNamespace(), http=SimpleNamespace())
+    vision = VisionSettings(data_dir=tmp_path, jwt_secret='x' * 40, gemini_api_key='')
+    with composition.build_motion_services(settings, vision, supabase=shared) as services:
+        assert runs[other_id]['status'] == 'running', 'Startup must preserve another server capture'
+        assert runs[own_id]['status'] == 'starting'
+        services.runs.runtime.start(own_id, RunCreate(camera_id='00000000-0000-0000-0000-000000000001'))
+        assert started.wait(5), 'The new server must be able to start its own capture'
+        assert runs[own_id]['status'] == 'running'
+    assert runs[own_id]['status'] == 'stopped'
+    assert runs[other_id]['status'] == 'running'
