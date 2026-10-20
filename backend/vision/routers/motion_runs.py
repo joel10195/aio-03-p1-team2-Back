@@ -4,11 +4,35 @@ from backend.common.dependencies import User
 from backend.vision.dependencies import get_motion_run_service
 from backend.vision.errors import ApplicationError
 from backend.vision.models.common import RunId
-from backend.vision.models.runs import FrameRead, RunCreate, RunRead, RunStopRead
+from backend.vision.models.runs import (
+    CameraCreate,
+    CameraRead,
+    FrameRead,
+    RunCreate,
+    RunRead,
+    RunStopRead,
+)
 from backend.vision.services.browser_motion import MAX_FRAME_BYTES
 from backend.vision.services.motion_run_service import MotionRunService
 
 router = APIRouter(prefix="/api/motion", tags=["모션 실행"])
+
+
+@router.get("/cameras", response_model=list[CameraRead])
+async def list_cameras(
+    user: User,
+    service: Annotated[MotionRunService, Depends(get_motion_run_service)],
+):
+    return await service.list_cameras(user.id)
+
+
+@router.post("/cameras", response_model=CameraRead, status_code=201)
+async def create_camera(
+    payload: CameraCreate,
+    user: User,
+    service: Annotated[MotionRunService, Depends(get_motion_run_service)],
+):
+    return await service.create_camera(payload, user.id)
 
 
 @router.post("/runs", response_model=RunRead, status_code=202)

@@ -9,6 +9,20 @@ from .common import DataObject, RequestModel
 RunStatus = Literal["starting", "running", "stopping", "stopped", "failed"]
 
 
+class CameraCreate(RequestModel):
+    name: str = Field(min_length=1, max_length=80)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class CameraRead(BaseModel):
+    id: UUID
+    name: str
+
+
 class CaptureSettings(RequestModel):
     pre_capture_sec: float = Field(default=3, ge=0)
     quiet_sec: float = Field(default=3, gt=0)

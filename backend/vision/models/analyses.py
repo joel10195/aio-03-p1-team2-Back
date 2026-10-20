@@ -1,49 +1,78 @@
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .common import RequestModel
 
-DEFAULT_ANALYSIS_QUESTION = "사진에서 사람이 움직이는 모습이 확인되나요?"
+DEFAULT_QUESTION_TEXT = "사진에서 사람이 움직이는 모습이 확인되나요?"
 
 
-class AnalysisCreate(RequestModel):
+class QuestionInput(RequestModel):
+    id: UUID | None = None
     question: str = Field(min_length=1, max_length=4000)
 
     @field_validator("question")
     @classmethod
-    def validate_question(cls, question: str) -> str:
-        if not question.strip():
+    def validate_question(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
             raise ValueError("분석 질문은 공백일 수 없습니다.")
-        return question
+        return value
+
+
+class AnalysisQuestion(QuestionInput):
+    id: UUID
+
+
+class QuestionsSave(RequestModel):
+    questions: list[QuestionInput] = Field(min_length=1, max_length=5)
+
+    @model_validator(mode="after")
+    def validate_questions(self) -> Self:
+        ids = [q.id for q in self.questions if q.id is not None]
+        texts = [q.question for q in self.questions]
+        if len(ids) != len(set(ids)) or len(texts) != len(set(texts)):
+            raise ValueError("같은 질문을 중복으로 저장할 수 없습니다.")
+        if sum(map(len, texts)) > 4000:
+            raise ValueError("질문 전체 길이는 4000자 이하여야 합니다.")
+        return self
+
+
+class AnalysisCreate(QuestionsSave):
+    pass
+
+
+class AnalysisQuestionsRead(BaseModel):
+    questions: list[AnalysisQuestion]
+    updated_at: datetime
+
+
+class AnalysisItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    question_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    verdict: Literal["confirmed", "not_confirmed", "uncertain"]
+    summary: str = Field(min_length=1, max_length=500)
+
+    @field_validator("summary")
+    @classmethod
+    def validate_summary(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("분석 설명은 공백일 수 없습니다.")
+        return value.strip()
 
 
 class AnalysisResult(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    # true는 질문 조건이 해당 묶음 또는 사건의 분석 근거에서 확인됐다는 뜻입니다.
-    matched: bool
-    analysis: str = Field(min_length=1, max_length=2000)
-
-    @field_validator("analysis")
-    @classmethod
-    def validate_analysis(cls, analysis: str) -> str:
-        if not analysis.strip():
-            raise ValueError("분석 내용은 공백일 수 없습니다.")
-        return analysis.strip()
-
-
-class AnalysisQuestionRead(BaseModel):
-    question: str
-    # 아직 저장하지 않은 사용자는 서버 기본 질문과 NULL을 받습니다.
-    updated_at: datetime | None = None
+    items: list[AnalysisItem] = Field(min_length=1, max_length=5)
 
 
 class AnalysisRead(BaseModel):
     id: str
     part_id: str
     origin: Literal["auto", "manual"]
-    question: str
+    questions: list[AnalysisQuestion]
     model_name: str
     status: Literal["queued", "running", "succeeded", "failed"]
     result: AnalysisResult | None = None
@@ -55,13 +84,10 @@ class AnalysisRead(BaseModel):
 
 class EventAnalysisRead(BaseModel):
     event_id: str
-    status: Literal[
-        "collecting", "waiting", "interrupted", "running", "succeeded", "failed"
-    ]
-    # part는 한 묶음 결과 재사용, synthesis는 모든 묶음의 결과를 종합한 분석입니다.
+    status: Literal["collecting", "waiting", "interrupted", "running", "succeeded", "failed"]
     basis: Literal["part", "synthesis"] | None = None
     analysis_id: str | None = None
-    question: str | None = None
+    questions: list[AnalysisQuestion]
     model_name: str | None = None
     result: AnalysisResult | None = None
     error_message: str | None = None

@@ -5,20 +5,21 @@ from fastapi.responses import Response
 from backend.common.dependencies import User
 from backend.vision.dependencies import get_motion_evidence_service
 from backend.vision.models.common import EventId, RunId
-from backend.vision.models.evidence import EventRead, PartDetail, PartRead
+from backend.vision.models.evidence import EventRead, EventListRead, PartDetail, PartRead
 from backend.vision.services.motion_evidence_service import MotionEvidenceService
 
 router = APIRouter(prefix="/api/motion", tags=["모션 사건·사진"])
 
 
-@router.get("/events", response_model=list[EventRead])
+@router.get("/events", response_model=list[EventListRead])
 async def list_events(
     user: User,
     service: Annotated[MotionEvidenceService, Depends(get_motion_evidence_service)],
     run_id: RunId | None = None,
     limit: int = Query(20, ge=1, le=100),
+    finished_only: bool = False,
 ):
-    return await service.list_events(user.id, run_id, limit)
+    return await service.list_events(user.id, run_id, limit, finished_only)
 
 
 @router.get("/events/{event_id}", response_model=EventRead)

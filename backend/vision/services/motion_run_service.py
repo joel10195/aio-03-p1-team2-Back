@@ -5,7 +5,7 @@ import warnings
 from PIL import Image, UnidentifiedImageError
 from backend.vision.errors import ApplicationError
 from backend.vision.models.common import DataObject
-from backend.vision.models.runs import RunCreate
+from backend.vision.models.runs import CameraCreate, RunCreate
 from backend.vision.repositories.async_motion_repository import AsyncMotionRepository
 from backend.vision.services.browser_motion import (
     INPUT_FPS,
@@ -54,6 +54,12 @@ class MotionRunService:
         self.repository = repository
         self.runtime = runtime
         self._lock = lock if lock is not None else asyncio.Lock()
+
+    async def list_cameras(self, owner_id: str) -> list[DataObject]:
+        return await self.repository.list_cameras(owner_id)
+
+    async def create_camera(self, request: CameraCreate, owner_id: str) -> DataObject:
+        return await self.repository.create_camera(str(uuid.uuid4()), owner_id, request.name)
 
     async def create(self, request: RunCreate, owner_id: str) -> DataObject:
         async with self._lock:

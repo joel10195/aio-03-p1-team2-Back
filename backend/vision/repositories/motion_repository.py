@@ -47,22 +47,22 @@ class MotionRepository:
         # 서버 시작은 검사만 수행합니다. 스키마·함수는 SQL Editor에서 적용합니다.
         for table, columns in (
             ("motion_photos", "id,upload_status,byte_size,sha256"),
-            ("motion_analysis_questions", "user_id,question,updated_at"),
-            ("motion_events", "final_part_index"),
-            ("motion_event_analyses", "event_id,sources"),
+            ("motion_analysis_questions", "user_id,questions,updated_at"),
+            ("motion_events", "final_part_index,questions"),
+            ("motion_event_analyses", "event_id,sources,questions"),
         ):
             self.execute(self.client.table(table).select(columns).limit(0))
 
-    def get_question(self, owner_id: str) -> DataObject | None:
+    def get_questions(self, owner_id: str) -> DataObject | None:
         rows = self.execute(self.reader.table("motion_analysis_questions")
-                            .select("question,updated_at").eq("user_id", owner_id).limit(1))
+                            .select("questions,updated_at").eq("user_id", owner_id).limit(1))
         return rows[0] if rows else None
 
-    def save_question(self, owner_id: str, question: str) -> DataObject:
+    def save_questions(self, owner_id: str, questions: list[DataObject]) -> DataObject:
         rows = self.execute(self.client.table("motion_analysis_questions").upsert({
-            "user_id": owner_id, "question": question, "updated_at": now(),
+            "user_id": owner_id, "questions": questions, "updated_at": now(),
         }, on_conflict="user_id"))
-        return {key: rows[0][key] for key in ("question", "updated_at")}
+        return {key: rows[0][key] for key in ("questions", "updated_at")}
 
     def camera(self, camera_id: str, owner_id: str) -> DataObject:
         rows = self.execute(self.reader.table("cameras").select("*")
@@ -176,15 +176,15 @@ class MotionRepository:
     def ready_photo(self, photo_id: str) -> None:
         self.execute(self.client.table("motion_photos").update({"upload_status": "ready"}).eq("id", photo_id))
 
-    def queue_auto_analysis(self, part_id: str, model_name: str, default_question: str) -> None:
+    def queue_auto_analysis(self, part_id: str, model_name: str) -> None:
         self.execute(self.client.rpc("motion_queue_auto_analysis", {
-            "p_part_id": part_id, "p_model": model_name, "p_question": default_question,
+            "p_part_id": part_id, "p_model": model_name,
         }))
 
-    def create_analysis(self, part_id: str, owner_id: str, question: str, model_name: str) -> DataObject:
+    def create_analysis(self, part_id: str, owner_id: str, questions: list[DataObject], model_name: str) -> DataObject:
         self.get_part(part_id, owner_id)
         analysis_id = self.execute(self.client.rpc("motion_create_analysis", {
-            "p_part_id": part_id, "p_owner_id": owner_id, "p_question": question, "p_model": model_name,
+            "p_part_id": part_id, "p_owner_id": owner_id, "p_questions": questions, "p_model": model_name,
         }))
         return self.get_analysis(analysis_id, owner_id)
 
@@ -204,7 +204,7 @@ class MotionRepository:
         offset = 0
         while True:
             rows = self.execute(self.reader.table("motion_parts").select(
-                "id,part_index,metadata,motion_analyses(id,question,model_name,status,result,error_message,created_at,finished_at,latency_ms)"
+                "id,part_index,metadata,motion_analyses(id,questions,model_name,status,result,error_message,created_at,finished_at,latency_ms)"
             ).eq("event_id", event_id).eq("motion_analyses.origin", "auto")
                 .order("part_index").range(offset, offset + 999))
             for row in rows:
@@ -214,7 +214,7 @@ class MotionRepository:
                     "part_id": row["id"], "part_index": row["part_index"], "metadata": row["metadata"],
                     "analysis_id": source.get("id"),
                     **{key: source.get(key) for key in (
-                        "question", "model_name", "status", "result", "error_message",
+                        "questions", "model_name", "status", "result", "error_message",
                         "created_at", "finished_at", "latency_ms",
                     )},
                 })
