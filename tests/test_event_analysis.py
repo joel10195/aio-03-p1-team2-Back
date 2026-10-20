@@ -146,7 +146,7 @@ def test_event_analysis_api_states_and_ownership(tmp_path):
     service = MotionAnalysisService(repository, VisionSettings(enabled=False))
     app = create_app(
         Settings(
-            app_env="local",
+            app_env="test",
             auth_provider="supabase",
             supabase_url="https://test.example.com",
             supabase_publishable_key="sb_publishable_test",

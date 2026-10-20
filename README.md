@@ -21,9 +21,10 @@ uv run uvicorn backend.main:app --reload --no-access-log
 - Swagger: http://127.0.0.1:8000/docs
 - 서버 상태: http://127.0.0.1:8000/health
 
-개발 환경은 `APP_ENV=dev-local`(로컬 CLI, `.env.dev.local`)과
-`APP_ENV=dev`(원격 운영 Supabase, `.env.dev`)로 구분합니다.
-설정 방법은 [비전 개발 환경 설정](backend/vision/README.md#개발-환경-선택)을 참고하세요.
+모든 실행 환경은 원격 Supabase만 사용합니다. 기본 실행은 `.env`를 읽고,
+`APP_ENV=dev`로 실행하면 `.env.dev`의 원격 설정을 추가로 읽습니다.
+localhost·사설 IP와 기존 로컬 프로필은 시작 시 거부합니다.
+설정 방법은 [비전 원격 환경 설정](backend/vision/README.md#원격-환경-설정)을 참고하세요.
 
 ## 제공 API
 
