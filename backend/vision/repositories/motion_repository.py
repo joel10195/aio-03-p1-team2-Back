@@ -176,6 +176,18 @@ class MotionRepository:
     def ready_photo(self, photo_id: str) -> None:
         self.execute(self.client.table("motion_photos").update({"upload_status": "ready"}).eq("id", photo_id))
 
+    def interrupt_pending_bundle(self, event_id: str, part_index: int) -> None:
+        parts = self.execute(self.client.table("motion_parts")
+                             .select("motion_photos(upload_status),motion_analyses(origin)")
+                             .eq("event_id", event_id).eq("part_index", part_index))
+        # 접수 응답만 유실됐거나 로컬 삭제가 실패했어도 저장 완료된 사건은 유지합니다.
+        if parts and parts[0]["motion_photos"] and all(
+            photo["upload_status"] == "ready" for photo in parts[0]["motion_photos"]
+        ) and any(analysis["origin"] == "auto" for analysis in parts[0]["motion_analyses"]):
+            return
+        self.execute(self.client.table("motion_events").update({"capture_state": "interrupted"})
+                     .eq("id", event_id))
+
     def queue_auto_analysis(self, part_id: str, model_name: str) -> None:
         self.execute(self.client.rpc("motion_queue_auto_analysis", {
             "p_part_id": part_id, "p_model": model_name,

@@ -29,6 +29,7 @@ tests/*
 # 원격 연결 전용 설정 및 시작 검증
 !tests/test_config_environment.py
 !tests/test_vision_startup.py
+!tests/test_motion_workers.py
 !tests/check_notifications_sql.mjs
 !tests/test_notifications.py
 !tests/test_admin_vision.py

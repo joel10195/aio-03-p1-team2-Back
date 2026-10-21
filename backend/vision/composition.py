@@ -108,7 +108,7 @@ def build_motion_services(
             resources.callback(analyzer.close)
             publisher = NotificationPublisher(settings.redis_url)
             resources.callback(publisher.close)
-            worker = AnalysisWorker(repository, analyzer, vision.gemini_timeout_sec, publisher)
+            worker = AnalysisWorker(repository, analyzer, publisher)
             worker.start()
             resources.callback(worker.close)
 
@@ -127,5 +127,4 @@ def build_motion_services(
             http,
             vision,
         )
-        # 종료 순서: 감지 중지 → 진행 중 업로드 정리 → 분석 정리 → HTTP·잠금 해제
-        # 아직 접수/저장하지 못한 사진은 로컬에 보존해 다음 기동 때 이어갑니다.
+        # 종료 순서: 감지 중지 → 남은 임시 묶음 폐기 → 처리 중 분석 실패 → HTTP·잠금 해제

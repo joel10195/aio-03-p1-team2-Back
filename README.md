@@ -5,9 +5,24 @@
 
 ## 실행
 
+프로젝트 루트에서 빌드하면 의존성 설치와 YOLO 모델 다운로드·검증을 함께 수행합니다.
+개발 설정 파일 `.env.dev`를 사용하는 Mac/Linux 환경에서는 다음 순서로 실행합니다.
+
+```sh
+APP_ENV=dev sh scripts/build.sh
+APP_ENV=dev uv run --no-sync uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+공통 `.env`만 사용하면 `APP_ENV=dev`를 생략합니다.
+Render의 Build Command는 `sh scripts/build.sh --no-dev`로 지정합니다.
+모델 준비가 실패하면 빌드도 실패하므로 모델 없이 배포를 진행하지 않습니다.
+
+Windows PowerShell에서는 다음 명령을 사용합니다.
+
 ```powershell
-uv sync
 Copy-Item .env.example .env
+uv sync --frozen
+uv run --no-sync python -m scripts.prepare_motion_model
 uv run uvicorn backend.main:app --reload --no-access-log
 ```
 
