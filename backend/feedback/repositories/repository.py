@@ -1,6 +1,7 @@
 """Supabase 피드백 저장소. 모든 사용자 작업에 소유자와 삭제 조건을 적용합니다."""
 from fastapi import HTTPException
 from backend.common.repository import now
+from backend.feedback.search import apply_feedback_search
 
 class FeedbackRepository:
     def __init__(self, client):
@@ -14,12 +15,13 @@ class FeedbackRepository:
             raise HTTPException(503, "피드백을 저장할 수 없습니다.")
         return result.data[0]
 
-    async def page(self, user_id, limit, offset, status=None, kind=None):
+    async def page(self, user_id, limit, offset, status=None, kind=None, q="", feedback_id=None):
         query = self.client.table("feedback").select("*", count="exact").eq("user_id", user_id).is_("deleted_at", "null")
         if status:
             query = query.eq("status", status)
         if kind:
             query = query.eq("kind", kind)
+        query = apply_feedback_search(query, q, feedback_id)
         result = await query.order("created_at", desc=True).order("id", desc=True).range(offset, offset + limit - 1).execute()
         return {"items": result.data, "total": result.count, "limit": limit, "offset": offset}
 

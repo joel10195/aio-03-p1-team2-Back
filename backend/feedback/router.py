@@ -16,8 +16,10 @@ async def create_feedback(payload: FeedbackCreate, request: Request, user: User)
 @router.get("", response_model=FeedbackPage)
 async def list_feedback(request: Request, user: User, limit: int = Query(20, ge=1, le=100),
                         offset: int = Query(0, ge=0), status: FeedbackStatus | None = None,
-                        kind: FeedbackKind | None = None):
-    return await repository(request).page(user.id, limit, offset, status, kind)
+                        kind: FeedbackKind | None = None, q: str = Query("", max_length=100),
+                        feedback_id: int | None = Query(None, gt=0, le=9223372036854775807)):
+    # [UI-FB01] 기능·역할: 본인 전체 피드백 검색 API. 수행 이유: 검색·번호 조회에도 인증된 본인의 소유권 제한을 그대로 적용합니다.
+    return await repository(request).page(user.id, limit, offset, status, kind, q, feedback_id)
 
 @router.get("/{feedback_id}", response_model=FeedbackResponse)
 async def get_feedback(request: Request, user: User, feedback_id: int = Path(gt=0)):

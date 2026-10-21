@@ -1,5 +1,6 @@
 """Supabase HTTP 경계에서 프로필 권한·소유권·피드백·관리자 요청을 검증합니다."""
 import json
+import re
 from uuid import uuid4
 
 import httpx
@@ -13,6 +14,109 @@ def feedback(owner, **changes):
         "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
         **changes,
     }
+
+
+# [UI-FB03] 기능·역할: 검색·건수·권한을 실제 SDK HTTP 경계에서 검사. 수행 이유: 검색 후 페이지 계산과 사용자 소유권 조건이 함께 전송되어야 합니다.
+@pytest.mark.parametrize("admin", [False, True])
+def test_feedback_search_is_filtered_before_pagination(client, api_environment, admin):
+    env = api_environment
+    headers, owner = env.headers(role="admin" if admin else "user")
+
+    def handle(request):
+        params = request.url.params
+        assert params["deleted_at"] == "is.null"
+        assert params.get("user_id") == (None if admin else "eq." + owner)
+        assert params["or"] == '(title.imatch."현관",content.imatch."현관")'
+        assert params["kind"] == "eq.suggestion"
+        assert params["status"] == "eq.pending"
+        assert params["offset"] == "20" and params["limit"] == "20"
+        assert "count=exact" in request.headers["prefer"]
+        assert params["order"] == "created_at.desc,id.desc"
+        return httpx.Response(200, json=[feedback(owner, id=21, kind="suggestion")],
+                              headers={"Content-Range": "20-20/31"})
+
+    env.rest_handler.append(handle)
+    path = "/api/admin/feedback" if admin else "/api/feedback"
+    response = client.get(path, headers=headers, params={
+        "q": "  현관  ", "kind": "suggestion", "status": "pending", "offset": 20,
+    })
+    assert response.status_code == 200
+    assert response.json()["total"] == 31
+    assert response.json()["items"][0]["id"] == 21
+
+
+@pytest.mark.parametrize("admin", [False, True])
+def test_feedback_number_search_uses_exact_id(client, api_environment, admin):
+    env = api_environment
+    headers, owner = env.headers(role="admin" if admin else "user")
+
+    def handle(request):
+        assert request.url.params["id"] == "eq.42"
+        assert request.url.params.get("user_id") == (None if admin else "eq." + owner)
+        assert request.url.params["deleted_at"] == "is.null"
+        assert "or" not in request.url.params
+        return httpx.Response(200, json=[feedback(owner, id=42)],
+                              headers={"Content-Range": "0-0/1"})
+
+    env.rest_handler.append(handle)
+    path = "/api/admin/feedback" if admin else "/api/feedback"
+    response = client.get(path, headers=headers, params={"feedback_id": 42})
+    assert response.status_code == 200
+    assert response.json()["total"] == 1 and response.json()["items"][0]["id"] == 42
+
+
+def test_feedback_search_keeps_accounts_separate(client, api_environment):
+    env = api_environment
+    account_a, owner_a = env.headers()
+    account_b, owner_b = env.headers()
+
+    def handle(request):
+        owner_filter = request.url.params["user_id"]
+        assert owner_filter in {"eq." + owner_a, "eq." + owner_b}
+        assert request.url.params["id"] == "eq.42"
+        rows = [feedback(owner_a, id=42)] if owner_filter == "eq." + owner_a else []
+        return httpx.Response(200, json=rows,
+                              headers={"Content-Range": "0-0/1" if rows else "*/0"})
+
+    env.rest_handler.append(handle)
+    assert client.get("/api/feedback?feedback_id=42", headers=account_a).json()["total"] == 1
+    other = client.get("/api/feedback?feedback_id=42&user_id=" + owner_a, headers=account_b)
+    assert other.status_code == 200
+    assert other.json()["items"] == [] and other.json()["total"] == 0
+    assert client.get("/api/admin/feedback?q=현관", headers=account_b).status_code == 403
+
+
+@pytest.mark.parametrize("q", ['A%_*.,()"\\', '),user_id.neq.anything', "한글 [감지] + 알림", "a\nb"])
+def test_feedback_search_treats_special_characters_as_literal(client, api_environment, q):
+    env = api_environment
+    headers, owner = env.headers()
+
+    def handle(request):
+        assert request.url.params["user_id"] == "eq." + owner
+        expression = request.url.params["or"]
+        parts = re.fullmatch(r'\(title\.imatch\."((?:[^"\\]|\\.)*)",content\.imatch\."((?:[^"\\]|\\.)*)"\)', expression, re.S)
+        assert parts and parts[1] == parts[2]
+        pattern = re.sub(r"\\(.)", r"\1", parts[1], flags=re.S)
+        assert re.search(pattern, "prefix " + q + " suffix", re.I)
+        assert not re.search(pattern, "unrelated", re.I)
+        return httpx.Response(200, json=[], headers={"Content-Range": "*/0"})
+
+    env.rest_handler.append(handle)
+    response = client.get("/api/feedback", headers=headers, params={"q": q})
+    assert response.status_code == 200 and response.json()["total"] == 0
+
+
+@pytest.mark.parametrize("admin", [False, True])
+@pytest.mark.parametrize("params", [
+    {"q": "x" * 101}, {"feedback_id": "0"}, {"feedback_id": "-1"},
+    {"feedback_id": "1.5"}, {"feedback_id": "abc"}, {"feedback_id": "9223372036854775808"},
+])
+def test_feedback_search_rejects_invalid_parameters(client, api_environment, admin, params):
+    env = api_environment
+    headers, _ = env.headers(role="admin" if admin else "user")
+    path = "/api/admin/feedback" if admin else "/api/feedback"
+    assert client.get(path, headers=headers, params=params).status_code == 422
+    assert not [request for request in env.seen if request.url.path.endswith("/feedback")]
 
 
 def test_profile_is_authoritative_and_inactive_users_are_blocked(client, api_environment):

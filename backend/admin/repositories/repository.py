@@ -1,17 +1,19 @@
 """관리자 변경과 감사 로그는 서버 전용 RPC의 같은 트랜잭션에서 저장합니다."""
 from fastapi import HTTPException
 from postgrest.exceptions import APIError
+from backend.feedback.search import apply_feedback_search
 
 class AdminRepository:
     def __init__(self, client):
         self.client = client
 
-    async def feedback_page(self, limit, offset, status=None, kind=None):
+    async def feedback_page(self, limit, offset, status=None, kind=None, q="", feedback_id=None):
         query = self.client.table("feedback").select("*", count="exact").is_("deleted_at", "null")
         if status:
             query = query.eq("status", status)
         if kind:
             query = query.eq("kind", kind)
+        query = apply_feedback_search(query, q, feedback_id)
         result = await query.order("created_at", desc=True).order("id", desc=True).range(offset, offset + limit - 1).execute()
         return {"items": result.data, "total": result.count, "limit": limit, "offset": offset}
 
