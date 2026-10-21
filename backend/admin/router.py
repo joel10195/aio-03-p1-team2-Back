@@ -15,8 +15,10 @@ def repository(request):
 @router.get("/feedback", response_model=FeedbackPage)
 async def feedback(request: Request, admin: Admin, limit: int = Query(20, ge=1, le=100),
                    offset: int = Query(0, ge=0), status: FeedbackStatus | None = None,
-                   kind: FeedbackKind | None = None):
-    return await repository(request).feedback_page(limit, offset, status, kind)
+                   kind: FeedbackKind | None = None, q: str = Query("", max_length=100),
+                   feedback_id: int | None = Query(None, gt=0, le=9223372036854775807)):
+    # [UI-FB01] 기능·역할: 관리자 전체 피드백 검색 API. 수행 이유: 관리자 인증을 유지하면서 일반 사용자와 같은 검색·페이지 계산을 제공합니다.
+    return await repository(request).feedback_page(limit, offset, status, kind, q, feedback_id)
 
 @router.patch("/feedback/{feedback_id}", response_model=FeedbackResponse)
 async def update_feedback(payload: AdminFeedbackUpdate, request: Request, admin: Admin,
