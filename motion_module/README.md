@@ -17,7 +17,7 @@ uv run python -c "from motion_person import MotionEngine, EventConfig, FramePrev
 
 ## 모델과 저장 위치
 
-YOLO 가중치는 패키지에 포함하지 않습니다. 사용할 `yolo11n.pt`를 각자 준비하고, 프로젝트 루트 기준 `data/motion_module/models/yolo11n.pt`에 둡니다. API 키, 모델과 촬영 결과는 Git에 올리지 않습니다. `data/`는 팀 프로젝트의 `.gitignore`에서 제외됩니다.
+YOLO 가중치는 패키지에 포함하지 않습니다. 프로젝트 루트에서 `sh scripts/build.sh`를 실행하면 의존성 설치 후 공식 `yolo11n.pt`를 `MOTION_MODEL_PATH`(기본 `data/motion_module/models/yolo11n.pt`)에 자동으로 준비합니다. API 키, 모델과 촬영 결과는 Git에 올리지 않습니다. `data/`는 팀 프로젝트의 `.gitignore`에서 제외됩니다.
 
 아래 코드는 프로젝트 루트에서 실행하는 예입니다. 웹캠은 Python 프로그램 하나에서 열고, 기존 카메라 프로그램을 종료한 뒤 사용합니다.
 

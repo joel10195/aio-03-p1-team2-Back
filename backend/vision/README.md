@@ -5,7 +5,7 @@
 
 ## 팀 서버에 연결
 
-1. `uv sync`로 의존성을 설치합니다. DB 접근에는 Supabase Python SDK를 사용합니다.
+1. `sh scripts/build.sh`로 의존성 설치와 모델 준비를 실행합니다. DB 접근에는 Supabase Python SDK를 사용합니다.
 2. 팀 공용 `public.cameras(id UUID, owner_id UUID, name TEXT)`와 본인 카메라 조회 RLS를 먼저 준비합니다.
 3. `repositories/schema.sql`을 해당 Supabase DB에 한 번 적용합니다.
    테이블·컬럼별 설명, 비전 RLS, private bucket 설정이 들어 있습니다.
@@ -240,12 +240,12 @@ Gemini는 질문 목록과 실제 문장을 함께 받고 다음 JSON 구조로 
 `running`, `succeeded`, `failed`, `interrupted` 중 하나입니다.
 `not_confirmed`·`uncertain`인 성공과 `result: null`인 실패를 구분해야 합니다.
 
-## 사진 저장과 복구
+## 사진 저장과 종료
 
 ```text
 브라우저 프레임 → 로컬 JPEG + event.json 게시 → DB에 pending 사진 등록
      → private Storage 업로드 → 원본 크기·SHA-256 확인 → ready
-     → 묶음 전체 ready 확인 → 자동 분석 queued 등록
+     → 묶음 전체 ready 확인 → 자동 분석 queued 등록 → 로컬 묶음 삭제
 ```
 
 - 사진에 추가한 필드는 `upload_status`, `byte_size`, `sha256` 세 개입니다.
@@ -256,10 +256,33 @@ Gemini는 질문 목록과 실제 문장을 함께 받고 다음 JSON 구조로 
   30초 간격으로 재확인합니다. 별도 테이블·스케줄러·메시지 브로커는 없습니다.
 - pending 사진은 다운로드·분석할 수 없습니다. JPEG 다운로드와 Gemini 입력은
   Storage 원본의 크기·해시를 검사합니다. Gemini에는 JPEG 바이트만 전달합니다.
-- 정상 종료 시 해당 서버가 처리하던 감지 실행을 종료합니다. 강제 종료로 남은 진행 상태는
+- 정상 종료 시 해당 서버의 감지 실행을 멈추고, 업로드하지 못한 로컬 묶음은 사건을
+  `interrupted`로 표시한 뒤 버립니다. 남은 사진 전체를 올리기 위해 종료를 지연하지 않습니다.
+  이 서버가 선점한 진행 중 분석만 실패로 기록하고, 이미 보낸 Gemini 요청의 늦은 응답은 반영하지 않습니다.
+  완료된 DB 기록·Storage 사진과 다른 서버의 작업은 유지합니다. 강제 종료로 남은 진행 상태는
   재시작 시 자동 정리하지 않으므로 개발 중에는 필요할 때 해당 실행·분석을 직접 정리합니다.
-  사진 복구는 유지하며 감지와 유료 AI 호출을 자동 재실행하지 않습니다.
-- 개발 단계에서는 ready가 된 로컬 원본도 보존합니다. 보관 기간·디스크 정리는 후속 작업입니다.
+- Storage 저장, DB의 ready 반영, 자동 분석 접수가 모두 성공한 뒤 로컬 JPEG·event.json을 삭제합니다.
+  실행 중 업로드 실패는 재시도하며 감지와 유료 AI 호출을 자동 재실행하지 않습니다.
+
+## 빌드 때 모델 준비
+
+프로젝트 루트에서 다음 빌드 명령을 실행합니다. 의존성 설치 후 모델 준비 스크립트를 자동 실행합니다.
+
+```sh
+sh scripts/build.sh
+```
+
+`.env.dev`를 사용하는 로컬 개발에서는 `APP_ENV=dev sh scripts/build.sh`로 실행합니다.
+빌드도 서버와 동일한 환경 설정을 읽습니다. Render에서는 개발용 패키지를 제외하는
+`sh scripts/build.sh --no-dev`를 Build Command로 지정합니다.
+
+공식 Ultralytics `v8.3.0`의 YOLO11n을 기본 경로
+`data/motion_module/models/yolo11n.pt`에 받고 SHA-256을 검증합니다.
+`MOTION_MODEL_PATH`를 지정했다면 빌드와 실행에 같은 환경 설정을 사용하세요.
+기존 파일도 검증하며, 잘못된 파일을 덮어쓰거나 서버 실행 중 다운로드하지 않습니다.
+다운로드·검증이 실패하면 빌드를 중단합니다.
+
+운영은 인스턴스 1개·Uvicorn worker 1개를 사용합니다. 서버가 다시 뜨면 촬영을 새로 시작합니다.
 
 상시 감지는 브라우저 토큰 만료 후에도 저장해야 하므로 서버 작업자는
 DB와 Storage에 서버 전용 Secret 키를 사용합니다. 이 키의 `service_role` 권한은 RLS를 우회합니다.

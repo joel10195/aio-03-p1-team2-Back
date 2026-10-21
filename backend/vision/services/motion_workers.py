@@ -48,6 +48,9 @@ class IngestionWorker:
             self._rescan.set()
 
     def process_bundle(self, run_id: str, manifest: Path) -> None:
+        # 재스캔에서 먼저 처리한 묶음은 큐에 같은 경로가 남아 있을 수 있습니다.
+        if self._stop.is_set() or not manifest.exists():
+            return
         bundle, local_photos = self.files.prepare_bundle(manifest)
         if bundle.run_id != run_id:
             raise ValueError("묶음의 실행 ID가 일치하지 않습니다.")
@@ -57,7 +60,7 @@ class IngestionWorker:
             raise ValueError("등록된 사진 수가 원본과 다릅니다.")
         for photo, local in zip(photos, local_photos, strict=True):
             if self._stop.is_set():
-                return  # 원본과 pending은 그대로 남아 다음 기동 때 이어집니다.
+                return
             if (
                 photo["byte_size"] != local["byte_size"]
                 or photo["sha256"] != local["sha256"]
@@ -68,9 +71,12 @@ class IngestionWorker:
             data = self.files.photo_path(local["storage_key"]).read_bytes()
             self.storage.upload(photo, data)
             self.repository.ready_photo(photo["id"])
+        if self._stop.is_set():
+            return
         self.repository.queue_auto_analysis(
             part_id, self.model_name
         )
+        self.files.remove_bundle(bundle)
 
     def _process(self, run_id: str, manifest: Path) -> None:
         try:
@@ -105,18 +111,24 @@ class IngestionWorker:
             self._thread.join(timeout=20)
         if self._thread.is_alive():
             raise RuntimeError("사진 등록 작업이 아직 종료되지 않았습니다.")
+        # 큐를 비울 때까지 업로드하지 않습니다. 이 서버 디스크에 남은 묶음만 중단합니다.
+        for manifest in self.files.manifests():
+            bundle = self.files.read_bundle(manifest)
+            self.repository.interrupt_pending_bundle(bundle.event_id, bundle.part_index)
+            self.files.remove_bundle(bundle)
 
 
 class AnalysisWorker:
     def __init__(
-        self, repository: MotionRepository, analyzer: GeminiAnalyzer, timeout_sec: float,
+        self, repository: MotionRepository, analyzer: GeminiAnalyzer,
         publisher: NotificationPublisher | None = None,
     ):
         self.repository = repository
         self.analyzer = analyzer
-        self.timeout_sec = timeout_sec
         self.publisher = publisher
         self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._active: tuple[str, bool, float] | None = None
         self._thread = threading.Thread(
             target=self._run, name="motion-analysis", daemon=True
         )
@@ -125,24 +137,31 @@ class AnalysisWorker:
         self._thread.start()
 
     def process_one(self) -> bool:
-        event_job = self.repository.claim_event_analysis()
+        # 선점과 종료를 직렬화해 종료 직후 새 running 작업이 남지 않게 합니다.
+        with self._lock:
+            if self._stop.is_set():
+                return False
+            event_job = self.repository.claim_event_analysis()
+            job = event_job if event_job is not None else self.repository.claim_analysis()
+            if job is None:
+                return False
+            self._active = (job["id"], event_job is not None, time.monotonic())
         if event_job is not None:
-            self._process_event(event_job)
+            self._process_event(job)
             return True
-        job = self.repository.claim_analysis()
-        if job is None:
-            return False
-        started = time.monotonic()
         result = None
         error_message = None
         try:
-            part = self.repository.get_part(job["part_id"])
-            event = self.repository.get_event(part["event_id"])
-            run = self.repository.get_run(event["run_id"])
-            context = {
-                name: run["config"].get(name) for name in ("objects", "analysis_roi")
-            }
-            photos = self.repository.list_photos(part["id"])
+            with self._lock:
+                if self._stop.is_set():
+                    return True
+                part = self.repository.get_part(job["part_id"])
+                event = self.repository.get_event(part["event_id"])
+                run = self.repository.get_run(event["run_id"])
+                context = {
+                    name: run["config"].get(name) for name in ("objects", "analysis_roi")
+                }
+                photos = self.repository.list_photos(part["id"])
             result = self.analyzer.analyze(job, part, photos, context).model_dump(
                 mode="json"
             )
@@ -154,15 +173,14 @@ class AnalysisWorker:
                 else "분석을 완료하지 못했습니다."
             )
             logger.exception("Motion analysis failed: %s", job["id"])
-        notice = self.repository.finish_analysis(
-            job["id"], result, error_message, round((time.monotonic() - started) * 1000)
-        )
-        if self.publisher is not None:
-            self.publisher.publish(notice)
+        with self._lock:
+            if not self._stop.is_set():
+                self._finish(result, error_message)
         return True
 
     def _process_event(self, job: DataObject) -> None:
-        started = time.monotonic()
+        if self._stop.is_set():
+            return
         result = None
         error_message = None
         try:
@@ -179,9 +197,17 @@ class AnalysisWorker:
                 else "사건 전체 분석을 완료하지 못했습니다."
             )
             logger.exception("Motion event analysis failed: %s", job["id"])
-        notice = self.repository.finish_event_analysis(
-            job["id"], result, error_message, round((time.monotonic() - started) * 1000)
-        )
+        with self._lock:
+            if not self._stop.is_set():
+                self._finish(result, error_message)
+
+    def _finish(self, result: DataObject | None, error_message: str | None) -> None:
+        if self._active is None:
+            return
+        identifier, is_event, started = self._active
+        finish = self.repository.finish_event_analysis if is_event else self.repository.finish_analysis
+        notice = finish(identifier, result, error_message, round((time.monotonic() - started) * 1000))
+        self._active = None
         if self.publisher is not None:
             self.publisher.publish(notice)
 
@@ -196,7 +222,6 @@ class AnalysisWorker:
 
     def close(self) -> None:
         self._stop.set()
-        if self._thread.is_alive():
-            self._thread.join(timeout=self.timeout_sec + 10)
-        if self._thread.is_alive():
-            raise RuntimeError("AI 분석 요청이 아직 종료되지 않았습니다.")
+        with self._lock:
+            # 이미 보낸 Gemini 요청은 기다리지 않습니다. 늦은 응답은 DB에 반영하지 않습니다.
+            self._finish(None, "서버 종료로 분석이 중단되었습니다.")

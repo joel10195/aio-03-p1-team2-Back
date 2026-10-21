@@ -509,10 +509,14 @@ def test_pending_ready_uncertain_upload_and_hash(cloud, tmp_path, monkeypatch):
         cloud.storage.content({**row, "sha256": "0" * 64})
 
 
-def test_restart_replays_manifest_and_existing_object(cloud, tmp_path):
-    run_id, _files, path = make_bundle(cloud, tmp_path)
-    # event.json만 있고 DB 접수 전에 종료된 경우
-    assert cloud.repo.list_events(cloud.users[0]["id"], run_id, 10) == []
+@pytest.mark.parametrize("stored", [False, True])
+def test_restart_replays_unfinished_manifest_and_removes_local_copy(cloud, tmp_path, stored):
+    run_id, files, path = make_bundle(cloud, tmp_path)
+    # 이전 프로세스가 DB 접수 전 또는 Storage 저장 후 ready 반영 전에 강제 종료된 경우
+    if stored:
+        bundle, photos = files.prepare_bundle(path)
+        part_id = cloud.repo.register_bundle(bundle, photos)
+        cloud.storage.upload(cloud.repo.list_photos(part_id)[0], JPEG)
     with worker_services(cloud, tmp_path):
         event = wait_for(
             lambda: cloud.repo.list_events(cloud.users[0]["id"], run_id, 10)
@@ -520,23 +524,11 @@ def test_restart_replays_manifest_and_existing_object(cloud, tmp_path):
         part = wait_for(
             lambda: cloud.repo.list_parts(event["id"], cloud.users[0]["id"], 0, 10)
         )[0]
-        wait_for(
-            lambda: cloud.repo.list_photos(part["id"])[0]["upload_status"] == "ready"
-        )
-    # Storage만 완료되고 DB의 ready 반영 전에 종료된 경우
-    photo = cloud.repo.list_photos(part["id"])[0]
-    with cloud.db.connect() as c:
-        c.execute(
-            "UPDATE motion_photos SET upload_status='pending' WHERE id=%s",
-            (photo["id"],),
-        )
-    with worker_services(cloud, tmp_path):
-        wait_for(
-            lambda: cloud.repo.list_photos(part["id"])[0]["upload_status"] == "ready"
-        )
+        wait_for(lambda: not path.exists())
+        assert cloud.repo.list_photos(part["id"])[0]["upload_status"] == "ready"
     assert len(cloud.repo.list_events(cloud.users[0]["id"], run_id, 10)) == 1
     assert len(cloud.repo.list_analyses(part["id"], cloud.users[0]["id"], 10)) == 1
-    assert path.exists()
+    assert not path.parent.exists()
 
 
 def test_bundle_transaction_rollback_and_path_validation(cloud, tmp_path):
@@ -610,7 +602,7 @@ def test_analysis_reads_verified_storage_and_persists_result(
     monkeypatch.setattr(genai, "Client", sdk_client)
     analyzer = GeminiAnalyzer("fake-paid-api-key", cloud.storage, 5, 12 * 1024 * 1024)
     try:
-        worker = AnalysisWorker(cloud.repo, analyzer, 5)
+        worker = AnalysisWorker(cloud.repo, analyzer)
         # 모듈 내 다른 테스트에서 남긴 queued도 실제 저장된 원본을 사용해 처리합니다.
         while worker.process_one():
             pass
@@ -776,7 +768,7 @@ def test_event_synthesis_uses_real_storage_and_enforces_owner_rls(cloud, app, tm
     monkeypatch.setattr(genai, "Client", sdk_client)
     analyzer = GeminiAnalyzer("fake-paid-key", cloud.storage, 5, 12 * 1024**2)
     try:
-        worker = AnalysisWorker(cloud.repo, analyzer, 5)
+        worker = AnalysisWorker(cloud.repo, analyzer)
         while worker.process_one():
             pass
     finally:

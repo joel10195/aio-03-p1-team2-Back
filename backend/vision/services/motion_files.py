@@ -1,6 +1,7 @@
 """원본 모듈의 JPEG·event.json을 업로드 대기 원본으로 사용합니다."""
 
 import hashlib
+import shutil
 from pathlib import Path
 
 from PIL import Image
@@ -24,7 +25,7 @@ class LocalFileStore:
             raise NotFound("사진 파일")
         return path
 
-    def prepare_bundle(self, manifest: Path) -> tuple[BundleManifest, list[DataObject]]:
+    def read_bundle(self, manifest: Path) -> BundleManifest:
         path = manifest.resolve()
         if (
             not path.is_relative_to(self.captures)
@@ -47,6 +48,11 @@ class LocalFileStore:
             raise ApplicationError(
                 "INVALID_CAPTURE", "촬영 정보와 저장 경로가 일치하지 않습니다."
             )
+        return bundle
+
+    def prepare_bundle(self, manifest: Path) -> tuple[BundleManifest, list[DataObject]]:
+        bundle = self.read_bundle(manifest)
+        path = manifest.resolve()
         photos = []
         for image in bundle.images:
             photo = Path(image.path).resolve()
@@ -80,3 +86,13 @@ class LocalFileStore:
     def manifests(self):
         # staging 폴더는 제외하고, 원본 모듈이 게시를 마친 event.json만 재접수합니다.
         return self.captures.glob("*/events/*/part_[0-9]*/event.json")
+
+    def remove_bundle(self, bundle: BundleManifest) -> None:
+        directory = (
+            self.captures / bundle.run_id / "events" / bundle.event_id
+            / f"part_{bundle.part_index:04d}"
+        )
+        # 상위 경로의 심볼릭 링크를 따라 다른 묶음이나 외부 파일을 지우지 않습니다.
+        if directory.resolve() != directory:
+            raise ApplicationError("INVALID_CAPTURE", "촬영 저장 경로가 유효하지 않습니다.")
+        shutil.rmtree(directory)
