@@ -83,8 +83,8 @@ class MotionRunService:
         run.update(await asyncio.to_thread(self.runtime.state, run_id))
         return run
 
-    async def list(self, owner_id: str, limit: int) -> list[DataObject]:
-        return await self.repository.list_runs(owner_id, limit)
+    async def list(self, owner_id: str, limit: int, *, active_only: bool = False) -> list[DataObject]:
+        return await self.repository.list_runs(owner_id, limit, active_only=active_only)
 
     async def stop(self, run_id: str, owner_id: str) -> DataObject:
         async with self._lock:

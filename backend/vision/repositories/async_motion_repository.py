@@ -179,15 +179,15 @@ class AsyncMotionRepository:
             )
         )
 
-    async def list_runs(self, owner_id: str, limit: int) -> list[DataObject]:
-        rows = await self.execute(
+    async def list_runs(self, owner_id: str, limit: int, *, active_only: bool = False) -> list[DataObject]:
+        query = (
             self.reader.table("motion_runs")
             .select("*,cameras!inner(owner_id)")
             .eq("cameras.owner_id", owner_id)
-            .order("requested_at", desc=True)
-            .order("id", desc=True)
-            .limit(limit)
         )
+        if active_only:
+            query = query.in_("status", ["starting", "running"])
+        rows = await self.execute(query.order("requested_at", desc=True).order("id", desc=True).limit(limit))
         return [{k: v for k, v in row.items() if k != "cameras"} for row in rows]
 
     async def list_events(

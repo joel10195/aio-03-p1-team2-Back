@@ -7,7 +7,7 @@ from fastapi.routing import APIRoute
 
 from backend.common.dependencies import User, get_supabase
 from backend.common.supabase import create_auth_supabase_client
-from backend.login.schemas import Login, Register, RegisterResponse, TokenResponse
+from backend.login.schemas import Login, Refresh, Register, RegisterResponse, TokenResponse
 from backend.login.services import auth_service
 
 
@@ -45,6 +45,14 @@ async def login(payload: Login, request: Request, response: Response):
     client = await create_auth_supabase_client(resources.settings, resources.http)
     response.headers["Cache-Control"] = "no-store"
     return await auth_service.login(client, payload)
+
+
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh(payload: Refresh, request: Request, response: Response):
+    resources = get_supabase(request)
+    client = await create_auth_supabase_client(resources.settings, resources.http)
+    response.headers["Cache-Control"] = "no-store"
+    return await auth_service.refresh(client, payload)
 
 
 @router.get("/me")

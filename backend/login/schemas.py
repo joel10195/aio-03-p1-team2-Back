@@ -18,6 +18,11 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+class Refresh(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    refresh_token: SecretStr = Field(min_length=1, max_length=8192)
+
+
 class Register(Login):
     password: SecretStr = Field(min_length=10, max_length=128)
 
