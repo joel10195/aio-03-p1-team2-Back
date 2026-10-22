@@ -57,6 +57,44 @@ def test_discord_is_mounted_with_auth_and_sender_disabled(api_environment, monke
     assert api_environment.app.state.discord is None
 
 
+def test_refresh_rotates_tokens_without_an_access_token_and_keeps_clients_isolated(client, api_environment):
+    env = api_environment
+    result = session(env)
+
+    def handler(request):
+        assert request.method == "POST" and request.url.path == "/auth/v1/token"
+        assert request.url.params["grant_type"] == "refresh_token"
+        assert json.loads(request.content)["refresh_token"] == "private-refresh-token"
+        assert request.headers["apikey"] == "sb_publishable_test"
+        return httpx.Response(200, json=result)
+
+    env.auth_handler.append(handler)
+    response = client.post("/api/auth/refresh", json={"refresh_token": "private-refresh-token"})
+    assert response.status_code == 200
+    assert response.json() == {key: result[key] for key in ("access_token", "refresh_token", "expires_in", "token_type")}
+    assert response.headers["cache-control"] == "no-store"
+    assert "private-refresh-token" not in response.text
+    assert "authorization" not in env.app.state.supabase.http.headers
+    assert "Authorization" not in env.app.state.supabase.server.options.headers
+
+
+@pytest.mark.parametrize("status,expected", [(400, 401), (429, 429), (503, 503)])
+def test_refresh_rejection_hides_upstream_credentials(client, api_environment, status, expected):
+    api_environment.auth_handler.append(lambda request: httpx.Response(
+        status, json={"msg": "private-refresh-token", "error_code": "refresh_token_not_found"},
+    ))
+    response = client.post("/api/auth/refresh", json={"refresh_token": "private-refresh-token"})
+    assert response.status_code == expected
+    assert "private-refresh-token" not in response.text
+
+
+def test_refresh_validation_hides_submitted_secrets(client, api_environment):
+    response = client.post("/api/auth/refresh", json={"refresh_token": "private-refresh-token", "extra": "secret"})
+    assert response.status_code == 422
+    assert "private-refresh-token" not in response.text and "secret" not in response.text
+    assert not api_environment.seen
+
+
 @pytest.mark.parametrize("status,code,expected", [
     (400, "invalid_credentials", 401),
     (400, "email_not_confirmed", 403),

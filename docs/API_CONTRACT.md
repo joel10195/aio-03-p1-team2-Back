@@ -20,6 +20,7 @@ SQL의 feedback_kind_check는 공유받은 스키마에서 자동 생성되는 �
 | --- | --- | --- |
 | POST | /api/auth/register | email, password(10~128자) → user_id, email_confirmation_required |
 | POST | /api/auth/login | email, password → access_token, refresh_token, expires_in, token_type |
+| POST | /api/auth/refresh | refresh_token → 새 access_token, refresh_token, expires_in, token_type |
 | GET | /api/auth/me | 기존 호환 응답 id, role |
 | GET | /api/users/me | id, display_name, email, role, status, created_at, updated_at |
 | PATCH | /api/users/me | display_name(공백 제외 1~40자) → 변경된 프로필 |
@@ -32,7 +33,8 @@ inactive 계정은 기존 토큰이 남아 있어도 새로운 보호 API 요청
 회원가입 시 프로필 생성은 SQL 트리거가 담당합니다.
 
 이메일 인증 여부는 Supabase Confirm email 설정을 따릅니다.
-토큰 갱신·로그아웃·비밀번호 변경 전용 백엔드 API는 이번 범위에 추가하지 않았습니다.
+토큰 갱신은 기존 access token 없이 요청하며, 만료·철회된 refresh token은 401, 인증 서버 장애는 503입니다.
+갱신 응답의 두 토큰을 함께 교체합니다. 로그인·갱신 응답은 `Cache-Control: no-store`입니다.
 API가 아닌 Supabase Data API에 직접 연결하는 프런트 코드는 아래 접근 정책을 확인해야 합니다.
 
 ## 사용자 피드백

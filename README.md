@@ -47,6 +47,7 @@ localhost·사설 IP와 기존 로컬 프로필은 시작 시 거부합니다.
 | --- | --- |
 | 이메일 회원가입 | POST /api/auth/register |
 | 이메일 로그인 | POST /api/auth/login |
+| 로그인 갱신 | POST /api/auth/refresh |
 | 현재 사용자 | GET /api/auth/me |
 | 움직임 알림 목록 | GET /api/notifications |
 | 알림 읽음 처리 | PATCH /api/notifications/{notification_id}/read |
@@ -94,7 +95,8 @@ localhost·사설 IP와 기존 로컬 프로필은 시작 시 거부합니다.
 `POST /api/auth/register`에도 같은 이메일·비밀번호를 보내 가입합니다(비밀번호 10~128자).
 201 응답의 `user_id`는 Supabase 사용자 ID이고, `email_confirmation_required`가 `true`이면 이메일 인증 후 로그인합니다.
 회원가입은 토큰을 반환하지 않으며, 가입 후 `/api/auth/login`을 호출합니다.
-갱신·로그아웃 API는 별도 인증 담당자가 구현할 영역입니다.
+`POST /api/auth/refresh`에 `{"refresh_token": "..."}`을 보내면 새 access/refresh 토큰과 만료 시간을 반환합니다.
+만료된 access token 없이도 갱신할 수 있으며, 응답의 두 토큰을 함께 교체해야 합니다. 토큰 응답은 캐시하지 않습니다.
 
 ## 공용 비동기 SDK 사용
 

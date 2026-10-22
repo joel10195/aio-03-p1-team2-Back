@@ -49,8 +49,9 @@ async def list_runs(
     user: User,
     service: Annotated[MotionRunService, Depends(get_motion_run_service)],
     limit: int = Query(20, ge=1, le=100),
+    active_only: bool = Query(False),
 ):
-    return await service.list(user.id, limit)
+    return await service.list(user.id, limit, active_only=active_only)
 
 
 @router.get("/runs/{run_id}", response_model=RunRead)
